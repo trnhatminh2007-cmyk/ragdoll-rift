@@ -1,4 +1,7 @@
+import { AudioManager, type AudioPlayOptions } from './audio/AudioManager';
 import {
+  BOSS_KILL_SLOW_MO_DURATION_SEC,
+  BOSS_KILL_SLOW_MO_SCALE,
   DEFAULT_DUMMY_COUNT,
   MAX_ACTIVE_RAGDOLLS,
   MAX_IMPACT_EVENTS_PER_STEP,
@@ -10,8 +13,11 @@ import { FixedTimestep } from './core/FixedTimestep';
 import { createEmptyInputState, InputManager } from './core/InputManager';
 import {
   ArenaMode,
+  CorpseFreezeSnapshot,
+  DamageEvent,
   HazardEvent,
   ImpactEvent,
+  KillEvent,
   PhysicsWorld,
   PhysicsWorldOptions,
 } from './core/PhysicsWorld';
@@ -42,6 +48,13 @@ export interface WobbleDebugState {
   activeWeaponId: WeaponId;
   runState: RunState;
   totalKilled: number;
+  slowMoActive: boolean;
+  activeParticles: number;
+  activePopups: number;
+  activeFrozenCorpses: number;
+  activeDebris: number;
+  audioMuted: boolean;
+  audioUnlocked: boolean;
 }
 
 declare global {
@@ -50,19 +63,45 @@ declare global {
   }
 }
 
+type StressPreset = 'none' | 'wave10';
+
+interface ParsedWorldOptions extends PhysicsWorldOptions {
+  stressPreset: StressPreset;
+}
+
 const IMPACT_BUFFER_CAPACITY = MAX_IMPACT_EVENTS_PER_STEP * 4;
 const HAZARD_BUFFER_CAPACITY = 32 * 4;
 const SUPPLY_BUFFER_CAPACITY = 16 * 4;
+const KILL_BUFFER_CAPACITY = MAX_ACTIVE_RAGDOLLS * 4;
+const DAMAGE_BUFFER_CAPACITY = 32 * 4;
+const CORPSE_FREEZE_BUFFER_CAPACITY = MAX_ACTIVE_RAGDOLLS * 4;
 
-function parseWorldOptions(): PhysicsWorldOptions {
+const HIT_SFX_CRIT_OPTIONS: AudioPlayOptions = { rate: 0.85 };
+const HIT_SFX_NORMAL_OPTIONS: AudioPlayOptions = { rate: 1.05 };
+
+function parseWorldOptions(): ParsedWorldOptions {
   if (typeof window === 'undefined') {
-    return { mode: 'combat', dummyCount: 0, continuousCollision: false };
+    return {
+      mode: 'combat',
+      dummyCount: 0,
+      continuousCollision: false,
+      stressPreset: 'none',
+    };
   }
 
   const params = new URLSearchParams(window.location.search);
   const stressParam = params.get('stress');
   if (stressParam !== null) {
     const normalized = stressParam.trim().toLowerCase();
+    if (normalized === 'wave10') {
+      return {
+        mode: 'combat',
+        dummyCount: 0,
+        continuousCollision: true,
+        stressPreset: 'wave10',
+      };
+    }
+
     let totalRagdolls: number | null = null;
 
     if (normalized === 'true') {
@@ -79,6 +118,7 @@ function parseWorldOptions(): PhysicsWorldOptions {
         mode: 'sandbox',
         dummyCount: totalRagdolls - 1,
         continuousCollision: true,
+        stressPreset: 'none',
       };
     }
   }
@@ -89,6 +129,7 @@ function parseWorldOptions(): PhysicsWorldOptions {
       mode: 'sandbox',
       dummyCount: DEFAULT_DUMMY_COUNT,
       continuousCollision: false,
+      stressPreset: 'none',
     };
   }
 
@@ -96,6 +137,7 @@ function parseWorldOptions(): PhysicsWorldOptions {
     mode: 'combat',
     dummyCount: 0,
     continuousCollision: false,
+    stressPreset: 'none',
   };
 }
 
@@ -107,6 +149,7 @@ async function bootstrap(): Promise<void> {
 
   const inputManager = new InputManager();
   const worldOptions = parseWorldOptions();
+  const isWave10Stress = worldOptions.stressPreset === 'wave10';
   const physicsWorld = new PhysicsWorld(worldOptions);
   const isCombatMode = physicsWorld.arenaMode === 'combat';
 
@@ -114,12 +157,30 @@ async function bootstrap(): Promise<void> {
   const waveManager = new WaveManager();
   if (isCombatMode) {
     physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
+    if (isWave10Stress) {
+      waveManager.startWave10Stress(physicsWorld);
+    }
   }
+
+  const audioManager = new AudioManager();
+  const unlockAudioOnGesture = (): void => {
+    audioManager.unlock();
+    window.removeEventListener('pointerdown', unlockAudioOnGesture);
+    window.removeEventListener('keydown', unlockAudioOnGesture);
+  };
+  window.addEventListener('pointerdown', unlockAudioOnGesture, { passive: true });
+  window.addEventListener('keydown', unlockAudioOnGesture, { passive: true });
 
   const fixedTimestep = new FixedTimestep();
   const arenaScene = new ArenaScene();
 
-  await arenaScene.init(mountElement, physicsWorld, inputManager);
+  await arenaScene.init(
+    mountElement,
+    physicsWorld,
+    inputManager,
+    audioManager,
+    { isWave10Stress },
+  );
 
   const inputState = createEmptyInputState();
 
@@ -130,6 +191,10 @@ async function bootstrap(): Promise<void> {
       worldY: 0,
       intensity: 0,
       targetFighterId: 0,
+      damage: 0,
+      isCrit: false,
+      relSpeed: 0,
+      killedTarget: false,
     });
   }
 
@@ -156,6 +221,56 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  const killBuffer: KillEvent[] = [];
+  for (let i = 0; i < KILL_BUFFER_CAPACITY; i++) {
+    killBuffer.push({
+      fighterId: 0,
+      archetype: null,
+      isBoss: false,
+      worldX: 0,
+      worldY: 0,
+    });
+  }
+
+  const damageBuffer: DamageEvent[] = [];
+  for (let i = 0; i < DAMAGE_BUFFER_CAPACITY; i++) {
+    damageBuffer.push({
+      worldX: 0,
+      worldY: 0,
+      amount: 0,
+      isCrit: false,
+      isPlayerTarget: false,
+      targetFighterId: 0,
+    });
+  }
+
+  const corpseFreezeBuffer: CorpseFreezeSnapshot[] = [];
+  for (let i = 0; i < CORPSE_FREEZE_BUFFER_CAPACITY; i++) {
+    corpseFreezeBuffer.push({
+      fighterId: 0,
+      archetype: null,
+      scale: 1,
+      torsoX: 0,
+      torsoY: 0,
+      torsoAngle: 0,
+      headX: 0,
+      headY: 0,
+      headAngle: 0,
+      leftArmX: 0,
+      leftArmY: 0,
+      leftArmAngle: 0,
+      rightArmX: 0,
+      rightArmY: 0,
+      rightArmAngle: 0,
+      leftLegX: 0,
+      leftLegY: 0,
+      leftLegAngle: 0,
+      rightLegX: 0,
+      rightLegY: 0,
+      rightLegAngle: 0,
+    });
+  }
+
   const bossInfoScratch: BossInfoSnapshot = {
     archetype: 'boss_golem',
     hp: 0,
@@ -175,11 +290,22 @@ async function bootstrap(): Promise<void> {
     supplyDrops: waveManager.supplyDrops,
     supplyEvents: supplyBuffer,
     supplyEventCount: 0,
+    killEvents: killBuffer,
+    killEventCount: 0,
+    damageEvents: damageBuffer,
+    damageEventCount: 0,
+    corpseFreezes: corpseFreezeBuffer,
+    corpseFreezeCount: 0,
+    isWave10Stress,
+    slowMoActive: false,
   };
 
   let bufferedImpactCount = 0;
   let bufferedHazardCount = 0;
   let bufferedSupplyCount = 0;
+  let bufferedKillCount = 0;
+  let bufferedDamageCount = 0;
+  let bufferedCorpseFreezeCount = 0;
   let totalFixedSteps = 0;
   let smoothedFps = 60;
   let fpsFrameCount = 0;
@@ -207,6 +333,13 @@ async function bootstrap(): Promise<void> {
     activeWeaponId: weaponSystem.activeWeaponId,
     runState: isCombatMode ? waveManager.runState : 'playing',
     totalKilled: isCombatMode ? waveManager.totalKilled : 0,
+    slowMoActive: fixedTimestep.isSlowMoActive,
+    activeParticles: arenaScene.activeParticleCount,
+    activePopups: arenaScene.activeDamagePopupCount,
+    activeFrozenCorpses: arenaScene.activeFrozenCorpseCount,
+    activeDebris: arenaScene.activeDebrisCount,
+    audioMuted: audioManager.isMuted,
+    audioUnlocked: audioManager.isUnlocked,
   };
   window.__WOBBLE_STATE__ = debugState;
 
@@ -223,17 +356,28 @@ async function bootstrap(): Promise<void> {
     );
     combatRenderState.hazardEventCount = bufferedHazardCount;
     combatRenderState.supplyEventCount = bufferedSupplyCount;
+    combatRenderState.killEventCount = bufferedKillCount;
+    combatRenderState.damageEventCount = bufferedDamageCount;
+    combatRenderState.corpseFreezeCount = bufferedCorpseFreezeCount;
+    combatRenderState.isWave10Stress = isWave10Stress;
+    combatRenderState.slowMoActive = fixedTimestep.isSlowMoActive;
   };
 
   const onFixedStep = (dtSec: number): number => {
     inputManager.pollInput(inputState);
 
     if (isCombatMode && inputState.weaponSlotPressed !== 0) {
+      const prevWeaponId = weaponSystem.activeWeaponId;
       const switched = weaponSystem.switchBySlot(inputState.weaponSlotPressed);
       if (switched !== null) {
         physicsWorld.equipWeapon(switched);
+        if (switched.id !== prevWeaponId) {
+          audioManager.playSfx('ui_click');
+        }
       }
     }
+
+    const wasPlayerDead = physicsWorld.isPlayerDead();
 
     physicsWorld.applyInput(inputState);
     const stepOut = physicsWorld.step(
@@ -242,53 +386,156 @@ async function bootstrap(): Promise<void> {
       POSITION_ITERATIONS,
     );
 
+    let playedPickupThisStep = false;
     if (isCombatMode) {
       waveManager.update(dtSec, physicsWorld);
 
       const supplyCount = waveManager.supplyEventCount;
       for (let i = 0; i < supplyCount; i++) {
-        if (bufferedSupplyCount >= SUPPLY_BUFFER_CAPACITY) {
-          break;
-        }
         const src = waveManager.supplyEvents[i];
-        const dst = supplyBuffer[bufferedSupplyCount];
-        dst.kind = src.kind;
-        dst.dropKind = src.dropKind;
-        dst.worldX = src.worldX;
-        dst.worldY = src.worldY;
-        dst.amount = src.amount;
-        bufferedSupplyCount += 1;
+        if (
+          !playedPickupThisStep &&
+          (src.kind === 'heal_pickup' || src.kind === 'shockwave_trigger')
+        ) {
+          audioManager.playSfx('pickup');
+          playedPickupThisStep = true;
+        }
+        if (bufferedSupplyCount < SUPPLY_BUFFER_CAPACITY) {
+          const dst = supplyBuffer[bufferedSupplyCount];
+          dst.kind = src.kind;
+          dst.dropKind = src.dropKind;
+          dst.worldX = src.worldX;
+          dst.worldY = src.worldY;
+          dst.amount = src.amount;
+          bufferedSupplyCount += 1;
+        }
       }
     }
 
+    let hasCritOrBlast = false;
     const impactCount = stepOut.impactCount;
     for (let i = 0; i < impactCount; i++) {
-      if (bufferedImpactCount >= IMPACT_BUFFER_CAPACITY) {
-        break;
-      }
       const src = stepOut.impacts[i];
-      const dst = impactBuffer[bufferedImpactCount];
-      dst.worldX = src.worldX;
-      dst.worldY = src.worldY;
-      dst.intensity = src.intensity;
-      dst.targetFighterId = src.targetFighterId;
-      bufferedImpactCount += 1;
+      if (src.isCrit) {
+        hasCritOrBlast = true;
+      }
+      if (bufferedImpactCount < IMPACT_BUFFER_CAPACITY) {
+        const dst = impactBuffer[bufferedImpactCount];
+        dst.worldX = src.worldX;
+        dst.worldY = src.worldY;
+        dst.intensity = src.intensity;
+        dst.targetFighterId = src.targetFighterId;
+        dst.damage = src.damage;
+        dst.isCrit = src.isCrit;
+        dst.relSpeed = src.relSpeed;
+        dst.killedTarget = src.killedTarget;
+        bufferedImpactCount += 1;
+      }
     }
 
+    let hasBlastHazard = false;
     const hazardCount = stepOut.hazardEventCount;
     for (let i = 0; i < hazardCount; i++) {
-      if (bufferedHazardCount >= HAZARD_BUFFER_CAPACITY) {
+      const src = stepOut.hazardEvents[i];
+      if (src.kind === 'barrel_explode' || src.kind === 'shockwave_blast') {
+        hasBlastHazard = true;
+        hasCritOrBlast = true;
+      }
+      if (bufferedHazardCount < HAZARD_BUFFER_CAPACITY) {
+        const dst = hazardBuffer[bufferedHazardCount];
+        dst.kind = src.kind;
+        dst.worldX = src.worldX;
+        dst.worldY = src.worldY;
+        dst.intensity = src.intensity;
+        dst.fighterId = src.fighterId;
+        dst.hazardId = src.hazardId;
+        bufferedHazardCount += 1;
+      }
+    }
+
+    const killCount = stepOut.killEventCount;
+    for (let i = 0; i < killCount; i++) {
+      if (bufferedKillCount >= KILL_BUFFER_CAPACITY) {
         break;
       }
-      const src = stepOut.hazardEvents[i];
-      const dst = hazardBuffer[bufferedHazardCount];
-      dst.kind = src.kind;
+      const src = stepOut.killEvents[i];
+      const dst = killBuffer[bufferedKillCount];
+      dst.fighterId = src.fighterId;
+      dst.archetype = src.archetype;
+      dst.isBoss = src.isBoss;
       dst.worldX = src.worldX;
       dst.worldY = src.worldY;
-      dst.intensity = src.intensity;
+      bufferedKillCount += 1;
+    }
+
+    const damageCount = stepOut.damageEventCount;
+    for (let i = 0; i < damageCount; i++) {
+      if (bufferedDamageCount >= DAMAGE_BUFFER_CAPACITY) {
+        break;
+      }
+      const src = stepOut.damageEvents[i];
+      const dst = damageBuffer[bufferedDamageCount];
+      dst.worldX = src.worldX;
+      dst.worldY = src.worldY;
+      dst.amount = src.amount;
+      dst.isCrit = src.isCrit;
+      dst.isPlayerTarget = src.isPlayerTarget;
+      dst.targetFighterId = src.targetFighterId;
+      bufferedDamageCount += 1;
+    }
+
+    const corpseFreezeCount = stepOut.corpseFreezeCount;
+    for (let i = 0; i < corpseFreezeCount; i++) {
+      if (bufferedCorpseFreezeCount >= CORPSE_FREEZE_BUFFER_CAPACITY) {
+        break;
+      }
+      const src = stepOut.corpseFreezes[i];
+      const dst = corpseFreezeBuffer[bufferedCorpseFreezeCount];
       dst.fighterId = src.fighterId;
-      dst.hazardId = src.hazardId;
-      bufferedHazardCount += 1;
+      dst.archetype = src.archetype;
+      dst.scale = src.scale;
+      dst.torsoX = src.torsoX;
+      dst.torsoY = src.torsoY;
+      dst.torsoAngle = src.torsoAngle;
+      dst.headX = src.headX;
+      dst.headY = src.headY;
+      dst.headAngle = src.headAngle;
+      dst.leftArmX = src.leftArmX;
+      dst.leftArmY = src.leftArmY;
+      dst.leftArmAngle = src.leftArmAngle;
+      dst.rightArmX = src.rightArmX;
+      dst.rightArmY = src.rightArmY;
+      dst.rightArmAngle = src.rightArmAngle;
+      dst.leftLegX = src.leftLegX;
+      dst.leftLegY = src.leftLegY;
+      dst.leftLegAngle = src.leftLegAngle;
+      dst.rightLegX = src.rightLegX;
+      dst.rightLegY = src.rightLegY;
+      dst.rightLegAngle = src.rightLegAngle;
+      bufferedCorpseFreezeCount += 1;
+    }
+
+    if (stepOut.bossKilledThisStep && !isWave10Stress) {
+      fixedTimestep.triggerSlowMo(
+        BOSS_KILL_SLOW_MO_DURATION_SEC,
+        BOSS_KILL_SLOW_MO_SCALE,
+      );
+    }
+
+    if (stepOut.swingTriggeredThisStep) {
+      audioManager.playSfx('swing');
+    }
+
+    if (impactCount > 0 || hasBlastHazard) {
+      audioManager.playSfx(
+        'hit',
+        hasCritOrBlast ? HIT_SFX_CRIT_OPTIONS : HIT_SFX_NORMAL_OPTIONS,
+      );
+    }
+
+    const playerDiedThisStep = !wasPlayerDead && physicsWorld.isPlayerDead();
+    if (killCount > 0 || playerDiedThisStep) {
+      audioManager.playSfx('death');
     }
 
     totalFixedSteps += 1;
@@ -338,17 +585,27 @@ async function bootstrap(): Promise<void> {
     bufferedImpactCount = 0;
     bufferedHazardCount = 0;
     bufferedSupplyCount = 0;
+    bufferedKillCount = 0;
+    bufferedDamageCount = 0;
+    bufferedCorpseFreezeCount = 0;
     hitStopRenderedThisFrame = false;
 
     if (inputManager.consumeResetPressed()) {
       bufferedImpactCount = 0;
       bufferedHazardCount = 0;
       bufferedSupplyCount = 0;
+      bufferedKillCount = 0;
+      bufferedDamageCount = 0;
+      bufferedCorpseFreezeCount = 0;
       physicsWorld.resetArena();
       if (isCombatMode) {
         weaponSystem.reset();
         physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
-        waveManager.startRun();
+        if (isWave10Stress) {
+          waveManager.startWave10Stress(physicsWorld);
+        } else {
+          waveManager.startRun();
+        }
       }
       fixedTimestep.reset();
       arenaScene.resetEffects();
@@ -403,6 +660,13 @@ async function bootstrap(): Promise<void> {
     debugState.activeWeaponId = weaponSystem.activeWeaponId;
     debugState.runState = isCombatMode ? waveManager.runState : 'playing';
     debugState.totalKilled = isCombatMode ? waveManager.totalKilled : 0;
+    debugState.slowMoActive = fixedTimestep.isSlowMoActive;
+    debugState.activeParticles = arenaScene.activeParticleCount;
+    debugState.activePopups = arenaScene.activeDamagePopupCount;
+    debugState.activeFrozenCorpses = arenaScene.activeFrozenCorpseCount;
+    debugState.activeDebris = arenaScene.activeDebrisCount;
+    debugState.audioMuted = audioManager.isMuted;
+    debugState.audioUnlocked = audioManager.isUnlocked;
 
     requestAnimationFrame(frameLoop);
   };

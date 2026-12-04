@@ -158,6 +158,25 @@ const CLEAR_FLOOR_SPAWN_RANGES: readonly (readonly [number, number])[] = [
   [26.0, 27.8],
 ] as const;
 
+const STRESS_WAVE10_INITIAL_ROSTER: readonly EnemyArchetypeId[] = [
+  'boss_dragon',
+  'golem_small',
+  'golem_small',
+  'mummy',
+  'mummy',
+  'bat',
+  'bat',
+  'slime',
+  'slime',
+] as const;
+
+const STRESS_WAVE10_CYCLE_ROSTER: readonly EnemyArchetypeId[] = [
+  'golem_small',
+  'mummy',
+  'bat',
+  'slime',
+] as const;
+
 const MIN_FLYING_SPAWN_Y_M = 5.3;
 const TALL_GROUND_SCALE_THRESHOLD = 1.1;
 
@@ -206,6 +225,8 @@ export class WaveManager {
 
   private _currentWave = 1;
   private _runState: RunState = 'playing';
+  private _isWave10Stress = false;
+  private _stressCycleIndex = 0;
   private _waveClearTimerSec = 0;
   private _spawnCooldownSec = 0;
   private _supplyDropTimerSec = 0;
@@ -269,6 +290,10 @@ export class WaveManager {
     return this._runState;
   }
 
+  get isWave10Stress(): boolean {
+    return this._isWave10Stress;
+  }
+
   get queuedCount(): number {
     return this._queueLength;
   }
@@ -309,6 +334,8 @@ export class WaveManager {
   }
 
   startRun(): void {
+    this._isWave10Stress = false;
+    this._stressCycleIndex = 0;
     this._currentWave = 1;
     this._runState = 'playing';
     this._waveClearTimerSec = 0;
@@ -331,8 +358,59 @@ export class WaveManager {
     this.enqueueWave(this._currentWave);
   }
 
+  startWave10Stress(world: WaveWorldPort): void {
+    this._queueHead = 0;
+    this._queueLength = 0;
+    this._spawnCooldownSec = 0;
+    this._waveClearTimerSec = 0;
+    this._waveSpawnedCount = 0;
+    this._waveKilledCount = 0;
+    this._lastLivingCount = 0;
+    this._totalKilled = 0;
+    this._supplyEventCount = 0;
+    this._nextSupplyDropId = 1;
+    this._stressCycleIndex = 0;
+
+    for (let i = 0; i < MAX_ACTIVE_SUPPLY_DROPS; i++) {
+      const slot = this._supplyDrops[i];
+      slot.id = 0;
+      slot.x = 0;
+      slot.y = 0;
+      slot.vy = 0;
+      slot.active = false;
+    }
+
+    this._supplyDropTimerSec = this.rollSupplyInterval();
+    this._currentWave = 10;
+    this._runState = 'playing';
+    this._isWave10Stress = true;
+
+    world.setStressImmortal(true);
+
+    for (let i = 0; i < STRESS_WAVE10_INITIAL_ROSTER.length; i++) {
+      if (world.getActiveEnemyCount() >= MAX_ACTIVE_ENEMIES) {
+        break;
+      }
+      const archetype = STRESS_WAVE10_INITIAL_ROSTER[i];
+      const spawnX = this.pickSafeEnemySpawnX(archetype);
+      const spawnY = this.computeSafeSpawnY(archetype, spawnX);
+      const scaledHp = getWaveScaledHp(archetype, this._currentWave);
+
+      if (world.spawnEnemy(archetype, spawnX, spawnY, scaledHp)) {
+        this._waveSpawnedCount += 1;
+      }
+    }
+
+    this._lastLivingCount = world.getLivingEnemyCount();
+  }
+
   update(dtSec: number, world: WaveWorldPort): void {
     this._supplyEventCount = 0;
+
+    if (this._isWave10Stress) {
+      this.updateWave10Stress(dtSec, world);
+      return;
+    }
 
     if (this._runState === 'victory' || this._runState === 'gameover') {
       return;
@@ -404,6 +482,59 @@ export class WaveManager {
         this._waveClearTimerSec = WAVE_CLEAR_DELAY_SEC;
       }
     }
+  }
+
+  private updateWave10Stress(dtSec: number, world: WaveWorldPort): void {
+    this._currentWave = 10;
+    this._runState = 'playing';
+
+    if (world.getPlayerHpFraction() < 0.5) {
+      world.healPlayerFraction(1);
+    }
+
+    const safeDt = dtSec > 0 && Number.isFinite(dtSec) ? dtSec : 0;
+
+    if (this._spawnCooldownSec > 0) {
+      this._spawnCooldownSec = Math.max(0, this._spawnCooldownSec - safeDt);
+    }
+
+    while (
+      world.getActiveEnemyCount() < MAX_ACTIVE_ENEMIES &&
+      this._spawnCooldownSec <= 0
+    ) {
+      const archetype =
+        this.getActiveBoss(world) === null
+          ? 'boss_dragon'
+          : this.nextStressEnemyArchetype();
+      const spawnX = this.pickSafeEnemySpawnX(archetype);
+      const spawnY = this.computeSafeSpawnY(archetype, spawnX);
+      const scaledHp = getWaveScaledHp(archetype, this._currentWave);
+
+      if (!world.spawnEnemy(archetype, spawnX, spawnY, scaledHp)) {
+        break;
+      }
+
+      this._waveSpawnedCount += 1;
+      this._spawnCooldownSec = STAGGER_SPAWN_COOLDOWN_SEC;
+    }
+
+    this.updateSupplyDrops(safeDt, world);
+
+    const living = world.getLivingEnemyCount();
+    this._lastLivingCount = living;
+
+    const waveKilled = this._waveSpawnedCount - living;
+    if (waveKilled > this._waveKilledCount) {
+      this._totalKilled += waveKilled - this._waveKilledCount;
+      this._waveKilledCount = waveKilled;
+    }
+  }
+
+  private nextStressEnemyArchetype(): EnemyArchetypeId {
+    const archetype = STRESS_WAVE10_CYCLE_ROSTER[this._stressCycleIndex];
+    this._stressCycleIndex =
+      (this._stressCycleIndex + 1) % STRESS_WAVE10_CYCLE_ROSTER.length;
+    return archetype;
   }
 
   private enqueueWave(wave: number): void {

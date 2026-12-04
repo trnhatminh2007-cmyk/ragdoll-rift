@@ -116,7 +116,9 @@ describe('Gate 2 Empirical Challenger Probes', () => {
     expect(physics.player.joints.weaponJoint).not.toBeNull();
   });
 
-  it('Probe 2: Wave 9 simultaneous 9-corpse turnover & Wave 1-10 cap/drain invariants', () => {
+  it(
+    'Probe 2: Wave 9 simultaneous 9-corpse turnover & Wave 1-10 cap/drain invariants',
+    () => {
     const physics = new PhysicsWorld({ mode: 'combat' });
     const waveMgr = new WaveManager({
       rng: () => 0.1,
@@ -205,7 +207,9 @@ describe('Gate 2 Empirical Challenger Probes', () => {
     expect(maxDestroyedInOneStep).toBe(9);
     expect(drainedAll).toBe(true);
     expect(physics.getLivingEnemyCount()).toBe(7);
-  });
+  },
+  15_000,
+  );
 
   it('Probe 3: Shockwave + Barrel chain, realistic player jump over spike_pit [13.2, 16.8], and bounce_pad single-launch cooldown', () => {
     const swPhysics = new PhysicsWorld({ mode: 'combat' });

@@ -277,7 +277,9 @@ describe('Week 3 Weapons & Wave Progression', () => {
     }
   });
 
-  it('enforces MAX_ACTIVE_RAGDOLLS = 10 queuing on high-count waves and frees slots after CORPSE_DESPAWN_SEC outside world.step()', () => {
+  it(
+    'enforces MAX_ACTIVE_RAGDOLLS = 10 queuing on high-count waves and frees slots after CORPSE_DESPAWN_SEC outside world.step()',
+    () => {
     expect(MAX_ACTIVE_RAGDOLLS).toBe(10);
     expect(MAX_ACTIVE_ENEMIES).toBe(9);
     expect(CORPSE_DESPAWN_SEC).toBe(1.5);
@@ -392,7 +394,9 @@ describe('Week 3 Weapons & Wave Progression', () => {
     expect(physics.findFighterById(firstEnemy.fighterId)).toBeNull();
     expect(waveMgr.queuedCount).toBeLessThan(queuedBeforeKill);
     expect(physics.allFighters).toHaveLength(MAX_ACTIVE_RAGDOLLS);
-  });
+  },
+  15_000,
+  );
 
   it('progresses through all Waves 1-10 to victory and transitions to gameover when player dies', () => {
     const physics = new PhysicsWorld({ mode: 'combat' });

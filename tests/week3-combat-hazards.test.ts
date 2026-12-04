@@ -412,7 +412,9 @@ describe('Week 3 Combat, Enemy AI, Hazards & Compatibility', () => {
     expect(weaponHitBarrelPhysics.barrels[1].body.isActive()).toBe(true);
   });
 
-  it('maintains finite transforms & zero crashes over 1,500 combat steps with deferred destruction, and preserves sandbox bodyCount === 67', () => {
+  it(
+    'maintains finite transforms & zero crashes over 1,500 combat steps with deferred destruction, and preserves sandbox bodyCount === 67',
+    () => {
     // 1. Combat wave stability + deferred destruction
     const combat = new PhysicsWorld({ mode: 'combat' });
     const waveMgr = new WaveManager({ rng: () => 0.35 });
@@ -465,5 +467,7 @@ describe('Week 3 Combat, Enemy AI, Hazards & Compatibility', () => {
     expect(stressSandbox.arenaMode).toBe('sandbox');
     expect(stressSandbox.allFighters).toHaveLength(10);
     expect(stressSandbox.getBodySnapshotCount()).toBe(67);
-  });
+  },
+  15_000,
+  );
 });

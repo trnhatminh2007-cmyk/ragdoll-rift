@@ -25,6 +25,10 @@ import {
   COLLISION_CATEGORY,
   COLLISION_MASK,
   CORPSE_DESPAWN_SEC,
+  CRIT_DAMAGE_MULTIPLIER,
+  CRIT_HIT_STOP_DURATION_MS,
+  CRIT_IMPACT_SPEED_MPS,
+  CRIT_WAR_HAMMER_SPEED_MPS,
   DEFAULT_DUMMY_COUNT,
   DUMMY_SPAWN_XS_M,
   DUMMY_SPAWN_Y_M,
@@ -91,6 +95,51 @@ export interface ImpactEvent {
   worldY: number;
   intensity: number;
   targetFighterId: number;
+  damage: number;
+  isCrit: boolean;
+  relSpeed: number;
+  killedTarget: boolean;
+}
+
+export interface KillEvent {
+  fighterId: number;
+  archetype: EnemyArchetypeId | null;
+  isBoss: boolean;
+  worldX: number;
+  worldY: number;
+}
+
+export interface DamageEvent {
+  worldX: number;
+  worldY: number;
+  amount: number;
+  isCrit: boolean;
+  isPlayerTarget: boolean;
+  targetFighterId: number;
+}
+
+export interface CorpseFreezeSnapshot {
+  fighterId: number;
+  archetype: EnemyArchetypeId | null;
+  scale: number;
+  torsoX: number;
+  torsoY: number;
+  torsoAngle: number;
+  headX: number;
+  headY: number;
+  headAngle: number;
+  leftArmX: number;
+  leftArmY: number;
+  leftArmAngle: number;
+  rightArmX: number;
+  rightArmY: number;
+  rightArmAngle: number;
+  leftLegX: number;
+  leftLegY: number;
+  leftLegAngle: number;
+  rightLegX: number;
+  rightLegY: number;
+  rightLegAngle: number;
 }
 
 export interface HazardEvent {
@@ -120,6 +169,13 @@ export interface PhysicsStepOutput {
   hazardEvents: readonly HazardEvent[];
   enemiesKilledThisStep: number;
   bossKilledThisStep: boolean;
+  killEventCount: number;
+  killEvents: readonly KillEvent[];
+  damageEventCount: number;
+  damageEvents: readonly DamageEvent[];
+  corpseFreezeCount: number;
+  corpseFreezes: readonly CorpseFreezeSnapshot[];
+  swingTriggeredThisStep: boolean;
 }
 
 export interface PhysicsWorldOptions {
@@ -158,6 +214,7 @@ interface PlanckBodySweep {
 }
 
 const MAX_HAZARD_EVENTS_PER_STEP = 32;
+const MAX_DAMAGE_EVENTS_PER_STEP = 32;
 const MAX_PENDING_BARREL_HITS = 8;
 const MAX_PENDING_BOUNCE_CONTACTS = 16;
 const MAX_PENDING_SPIKE_KILLS = 16;
@@ -206,6 +263,10 @@ export class PhysicsWorld implements WaveWorldPort {
   private _pendingImpactCount = 0;
 
   private readonly _hazardEvents: HazardEvent[];
+  private readonly _killEvents: KillEvent[];
+  private readonly _damageEvents: DamageEvent[];
+  private readonly _corpseFreezes: CorpseFreezeSnapshot[];
+  private _stressImmortal = false;
   private readonly _pendingBarrelHits: PendingBarrelHit[];
   private _pendingBarrelHitCount = 0;
   private readonly _pendingBounceContacts: PendingBounceContact[];
@@ -393,6 +454,10 @@ export class PhysicsWorld implements WaveWorldPort {
         worldY: 0,
         intensity: 0,
         targetFighterId: 0,
+        damage: 0,
+        isCrit: false,
+        relSpeed: 0,
+        killedTarget: false,
       });
       this._pendingImpacts.push({
         weaponBody: null,
@@ -412,6 +477,56 @@ export class PhysicsWorld implements WaveWorldPort {
         intensity: 0,
         fighterId: 0,
         hazardId: '',
+      });
+    }
+
+    this._killEvents = [];
+    for (let i = 0; i < MAX_ACTIVE_RAGDOLLS; i++) {
+      this._killEvents.push({
+        fighterId: 0,
+        archetype: null,
+        isBoss: false,
+        worldX: 0,
+        worldY: 0,
+      });
+    }
+
+    this._damageEvents = [];
+    for (let i = 0; i < MAX_DAMAGE_EVENTS_PER_STEP; i++) {
+      this._damageEvents.push({
+        worldX: 0,
+        worldY: 0,
+        amount: 0,
+        isCrit: false,
+        isPlayerTarget: false,
+        targetFighterId: 0,
+      });
+    }
+
+    this._corpseFreezes = [];
+    for (let i = 0; i < MAX_ACTIVE_RAGDOLLS; i++) {
+      this._corpseFreezes.push({
+        fighterId: 0,
+        archetype: null,
+        scale: 1,
+        torsoX: 0,
+        torsoY: 0,
+        torsoAngle: 0,
+        headX: 0,
+        headY: 0,
+        headAngle: 0,
+        leftArmX: 0,
+        leftArmY: 0,
+        leftArmAngle: 0,
+        rightArmX: 0,
+        rightArmY: 0,
+        rightArmAngle: 0,
+        leftLegX: 0,
+        leftLegY: 0,
+        leftLegAngle: 0,
+        rightLegX: 0,
+        rightLegY: 0,
+        rightLegAngle: 0,
       });
     }
 
@@ -457,6 +572,13 @@ export class PhysicsWorld implements WaveWorldPort {
       hazardEvents: this._hazardEvents,
       enemiesKilledThisStep: 0,
       bossKilledThisStep: false,
+      killEventCount: 0,
+      killEvents: this._killEvents,
+      damageEventCount: 0,
+      damageEvents: this._damageEvents,
+      corpseFreezeCount: 0,
+      corpseFreezes: this._corpseFreezes,
+      swingTriggeredThisStep: false,
     };
 
     this.createArenaBounds();
@@ -625,6 +747,17 @@ export class PhysicsWorld implements WaveWorldPort {
     const healAmount = Math.round(this.player.maxHp * fraction);
     this.player.hp = Math.min(this.player.maxHp, prev + healAmount);
     return this.player.hp - prev;
+  }
+
+  getPlayerHpFraction(): number {
+    if (this.player.dead || this.player.maxHp <= 0) {
+      return 0;
+    }
+    return clamp(this.player.hp / this.player.maxHp, 0, 1);
+  }
+
+  setStressImmortal(enabled: boolean): void {
+    this._stressImmortal = enabled;
   }
 
   respawnBarrels(): void {
@@ -800,6 +933,10 @@ export class PhysicsWorld implements WaveWorldPort {
     this._stepOutput.hazardEventCount = 0;
     this._stepOutput.enemiesKilledThisStep = 0;
     this._stepOutput.bossKilledThisStep = false;
+    this._stepOutput.killEventCount = 0;
+    this._stepOutput.damageEventCount = 0;
+    this._stepOutput.corpseFreezeCount = 0;
+    this._stepOutput.swingTriggeredThisStep = false;
     this._pendingImpactCount = 0;
     this._pendingBarrelHitCount = 0;
     this._pendingBounceCount = 0;
@@ -1377,6 +1514,9 @@ export class PhysicsWorld implements WaveWorldPort {
       fighter.bodies.rightArm.getAngularVelocity() - torso.getAngularVelocity();
 
     if (this._input.swingTriggered) {
+      if (!fighter.dead) {
+        this._stepOutput.swingTriggeredThisStep = true;
+      }
       fighter.swingDir =
         Math.abs(err) >= 0.08
           ? err >= 0
@@ -1473,12 +1613,44 @@ export class PhysicsWorld implements WaveWorldPort {
     fighter.deathTimerSec = 0;
     this.disableFighterMotors(fighter);
     this._stepOutput.enemiesKilledThisStep += 1;
-    if (
-      fighter.archetype !== null &&
-      ENEMY_ARCHETYPES[fighter.archetype].isBoss
-    ) {
+    const isBoss =
+      fighter.archetype !== null && ENEMY_ARCHETYPES[fighter.archetype].isBoss;
+    if (isBoss) {
       this._stepOutput.bossKilledThisStep = true;
     }
+    const idx = this._stepOutput.killEventCount;
+    if (idx < MAX_ACTIVE_RAGDOLLS) {
+      const torsoPos = fighter.bodies.torso.getPosition();
+      const ev = this._killEvents[idx];
+      ev.fighterId = fighter.fighterId;
+      ev.archetype = fighter.archetype;
+      ev.isBoss = isBoss;
+      ev.worldX = torsoPos.x;
+      ev.worldY = torsoPos.y;
+      this._stepOutput.killEventCount = idx + 1;
+    }
+  }
+
+  private pushDamageEvent(
+    worldX: number,
+    worldY: number,
+    amount: number,
+    isCrit: boolean,
+    isPlayerTarget: boolean,
+    targetFighterId: number,
+  ): void {
+    const idx = this._stepOutput.damageEventCount;
+    if (idx >= MAX_DAMAGE_EVENTS_PER_STEP) {
+      return;
+    }
+    const ev = this._damageEvents[idx];
+    ev.worldX = worldX;
+    ev.worldY = worldY;
+    ev.amount = amount;
+    ev.isCrit = isCrit;
+    ev.isPlayerTarget = isPlayerTarget;
+    ev.targetFighterId = targetFighterId;
+    this._stepOutput.damageEventCount = idx + 1;
   }
 
   private applyDamageToEnemy(
@@ -1489,6 +1661,7 @@ export class PhysicsWorld implements WaveWorldPort {
     hitWorldX: number,
     hitWorldY: number,
     hitBody?: planck.Body,
+    isCrit = false,
   ): void {
     if (fighter.isPlayer || fighter.dead) {
       return;
@@ -1518,7 +1691,18 @@ export class PhysicsWorld implements WaveWorldPort {
     fighter.knockCount += 1;
 
     if (this.arenaMode === 'combat') {
-      fighter.hp = Math.max(0, fighter.hp - Math.max(0, damage));
+      const clampedDamage = Math.max(0, damage);
+      fighter.hp = Math.max(0, fighter.hp - clampedDamage);
+      if (clampedDamage > 0) {
+        this.pushDamageEvent(
+          hitWorldX,
+          hitWorldY,
+          clampedDamage,
+          isCrit,
+          false,
+          fighter.fighterId,
+        );
+      }
       if (fighter.hp <= 0) {
         this.markEnemyDead(fighter);
       }
@@ -1529,7 +1713,10 @@ export class PhysicsWorld implements WaveWorldPort {
     if (this.player.dead || this.player.invulnTimerSec > 0 || amount <= 0) {
       return false;
     }
-    this.player.hp = Math.max(0, this.player.hp - amount);
+    const prevHp = this.player.hp;
+    const minHp = this._stressImmortal ? 1 : 0;
+    this.player.hp = Math.max(minHp, prevHp - amount);
+    const appliedDamage = Math.max(0, prevHp - this.player.hp);
     this.player.invulnTimerSec = PLAYER_INVULN_DURATION_SEC;
 
     const torso = this.player.bodies.torso;
@@ -1539,7 +1726,19 @@ export class PhysicsWorld implements WaveWorldPort {
       true,
     );
 
-    if (this.player.hp <= 0) {
+    if (this.arenaMode === 'combat' && appliedDamage > 0) {
+      const pos = torso.getPosition();
+      this.pushDamageEvent(
+        pos.x,
+        pos.y,
+        appliedDamage,
+        false,
+        true,
+        this.player.fighterId,
+      );
+    }
+
+    if (!this._stressImmortal && this.player.hp <= 0) {
       this.player.dead = true;
       this.disableFighterMotors(this.player);
     }
@@ -1627,9 +1826,19 @@ export class PhysicsWorld implements WaveWorldPort {
       const speedScale = clamp(relSpeed / 3.5, 1.0, 2.8);
       const impulseMag =
         WEAPON_KNOCKBACK_IMPULSE * speedScale * this.activeWeaponKnockbackMult;
-      const damage =
-        this.arenaMode === 'combat' ? this.computeWeaponDamage(relSpeed) : 0;
+      const isCrit =
+        relSpeed >= CRIT_IMPACT_SPEED_MPS ||
+        (this.activeWeaponId === 'war_hammer' &&
+          relSpeed >= CRIT_WAR_HAMMER_SPEED_MPS);
+      let damage = 0;
+      if (this.arenaMode === 'combat') {
+        const baseScaled = this.computeWeaponDamage(relSpeed);
+        damage = isCrit
+          ? Math.max(1, Math.round(baseScaled * CRIT_DAMAGE_MULTIPLIER))
+          : baseScaled;
+      }
 
+      const wasDead = targetFighter.dead;
       this.applyDamageToEnemy(
         targetFighter,
         damage,
@@ -1638,7 +1847,9 @@ export class PhysicsWorld implements WaveWorldPort {
         pending.worldX,
         pending.worldY,
         targetBody,
+        isCrit,
       );
+      const killedTarget = !wasDead && targetFighter.dead;
 
       targetFighter.hitCooldownSec = this.activeWeaponHitCooldownSec;
 
@@ -1649,12 +1860,19 @@ export class PhysicsWorld implements WaveWorldPort {
         outImpact.worldY = pending.worldY;
         outImpact.intensity = clamp(relSpeed / 10, 0.4, 2.0);
         outImpact.targetFighterId = targetFighter.fighterId;
+        outImpact.damage = damage;
+        outImpact.isCrit = isCrit;
+        outImpact.relSpeed = relSpeed;
+        outImpact.killedTarget = killedTarget;
         this._stepOutput.impactCount = outIdx + 1;
       }
 
+      const hitStopMs = isCrit
+        ? CRIT_HIT_STOP_DURATION_MS
+        : HIT_STOP_DURATION_MS;
       this._stepOutput.hitStopTriggeredMs = Math.max(
         this._stepOutput.hitStopTriggeredMs,
-        HIT_STOP_DURATION_MS,
+        hitStopMs,
       );
     }
 
@@ -1896,6 +2114,35 @@ export class PhysicsWorld implements WaveWorldPort {
       return;
     }
     if (fighter.isPlayer) {
+      if (this._stressImmortal) {
+        fighter.hp = Math.max(1, fighter.hp);
+        for (let i = 0; i < RAGDOLL_PART_NAMES.length; i++) {
+          const body = fighter.bodies[RAGDOLL_PART_NAMES[i]];
+          const vel = body.getLinearVelocity();
+          body.setLinearVelocity(
+            this._scratchVecA.set(vel.x, BOUNCE_PAD_LAUNCH_VY_MPS),
+          );
+        }
+        if (fighter.weaponBody !== null) {
+          const wVel = fighter.weaponBody.getLinearVelocity();
+          fighter.weaponBody.setLinearVelocity(
+            this._scratchVecA.set(wVel.x, BOUNCE_PAD_LAUNCH_VY_MPS),
+          );
+        }
+        fighter.grounded = false;
+        if (fighter.bounceCooldownSec <= 0) {
+          fighter.bounceCooldownSec = BOUNCE_PAD_COOLDOWN_SEC;
+          this.pushHazardEvent(
+            'bounce',
+            worldX,
+            worldY,
+            1.0,
+            fighter.fighterId,
+            'center',
+          );
+        }
+        return;
+      }
       fighter.hp = 0;
       fighter.dead = true;
       fighter.invulnTimerSec = 0;
@@ -2028,6 +2275,41 @@ export class PhysicsWorld implements WaveWorldPort {
       }
 
       if (target !== null) {
+        const freezeIdx = this._stepOutput.corpseFreezeCount;
+        if (freezeIdx < MAX_ACTIVE_RAGDOLLS) {
+          const snap = this._corpseFreezes[freezeIdx];
+          const b = target.bodies;
+          const torsoPos = b.torso.getPosition();
+          const headPos = b.head.getPosition();
+          const leftArmPos = b.leftArm.getPosition();
+          const rightArmPos = b.rightArm.getPosition();
+          const leftLegPos = b.leftLeg.getPosition();
+          const rightLegPos = b.rightLeg.getPosition();
+
+          snap.fighterId = target.fighterId;
+          snap.archetype = target.archetype;
+          snap.scale = target.scale;
+          snap.torsoX = torsoPos.x;
+          snap.torsoY = torsoPos.y;
+          snap.torsoAngle = b.torso.getAngle();
+          snap.headX = headPos.x;
+          snap.headY = headPos.y;
+          snap.headAngle = b.head.getAngle();
+          snap.leftArmX = leftArmPos.x;
+          snap.leftArmY = leftArmPos.y;
+          snap.leftArmAngle = b.leftArm.getAngle();
+          snap.rightArmX = rightArmPos.x;
+          snap.rightArmY = rightArmPos.y;
+          snap.rightArmAngle = b.rightArm.getAngle();
+          snap.leftLegX = leftLegPos.x;
+          snap.leftLegY = leftLegPos.y;
+          snap.leftLegAngle = b.leftLeg.getAngle();
+          snap.rightLegX = rightLegPos.x;
+          snap.rightLegY = rightLegPos.y;
+          snap.rightLegAngle = b.rightLeg.getAngle();
+          this._stepOutput.corpseFreezeCount = freezeIdx + 1;
+        }
+
         destroyRagdoll(this.world, target);
         if (this._destroyedFighterCount < MAX_ACTIVE_RAGDOLLS) {
           this._destroyedFighterIds[this._destroyedFighterCount] = fighterId;
@@ -2119,6 +2401,7 @@ export class PhysicsWorld implements WaveWorldPort {
   }
 
   resetCombatRun(): void {
+    this._stressImmortal = false;
     this._pendingImpactCount = 0;
     this._pendingBarrelHitCount = 0;
     this._pendingBounceCount = 0;
@@ -2133,6 +2416,10 @@ export class PhysicsWorld implements WaveWorldPort {
     this._stepOutput.hazardEventCount = 0;
     this._stepOutput.enemiesKilledThisStep = 0;
     this._stepOutput.bossKilledThisStep = false;
+    this._stepOutput.killEventCount = 0;
+    this._stepOutput.damageEventCount = 0;
+    this._stepOutput.corpseFreezeCount = 0;
+    this._stepOutput.swingTriggeredThisStep = false;
 
     for (let i = 0; i < this._dummies.length; i++) {
       destroyRagdoll(this.world, this._dummies[i]);
@@ -2153,17 +2440,25 @@ export class PhysicsWorld implements WaveWorldPort {
       return;
     }
 
+    this._stressImmortal = false;
     this._pendingImpactCount = 0;
     this._pendingBarrelHitCount = 0;
     this._pendingBounceCount = 0;
     this._pendingSpikeKillCount = 0;
     this._pendingDestroyCount = 0;
     this._destroyedFighterCount = 0;
+    for (let i = 0; i < MAX_ACTIVE_RAGDOLLS; i++) {
+      this._destroyedFighterIds[i] = 0;
+    }
     this._stepOutput.hitStopTriggeredMs = 0;
     this._stepOutput.impactCount = 0;
     this._stepOutput.hazardEventCount = 0;
     this._stepOutput.enemiesKilledThisStep = 0;
     this._stepOutput.bossKilledThisStep = false;
+    this._stepOutput.killEventCount = 0;
+    this._stepOutput.damageEventCount = 0;
+    this._stepOutput.corpseFreezeCount = 0;
+    this._stepOutput.swingTriggeredThisStep = false;
 
     for (let i = 0; i < this._fighters.length; i++) {
       this.resetFighterToSpawn(this._fighters[i]);

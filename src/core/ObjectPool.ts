@@ -47,4 +47,12 @@ export class ObjectPool<T> {
   get activeCount(): number {
     return this.activeItems.length;
   }
+
+  get capacity(): number {
+    return this.freeItems.length + this.activeItems.length;
+  }
+
+  get activeItemsView(): readonly T[] {
+    return this.activeItems;
+  }
 }

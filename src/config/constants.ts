@@ -116,11 +116,27 @@ export const PLAYER_JUMP_IMPULSE = 84;
 export const JUMP_COOLDOWN_SEC = 0.15;
 
 // Weapon & Hit-Stop
-export const HIT_STOP_DURATION_MS = 50;
+export const HIT_STOP_DURATION_MS = 40;
+export const CRIT_HIT_STOP_DURATION_MS = 60;
+export const CRIT_IMPACT_SPEED_MPS = 8.0;
+export const CRIT_WAR_HAMMER_SPEED_MPS = 6.5;
+export const CRIT_DAMAGE_MULTIPLIER = 1.35;
+export const BOSS_KILL_SLOW_MO_DURATION_SEC = 0.3;
+export const BOSS_KILL_SLOW_MO_SCALE = 0.25;
 export const HIT_COOLDOWN_SEC = 0.14;
 export const MIN_WEAPON_IMPACT_SPEED = 2.0;
 export const WEAPON_KNOCKBACK_IMPULSE = 14;
 export const MAX_IMPACT_EVENTS_PER_STEP = 16;
+
+// Week 4: VFX, Object Pooling & Physics LOD (PEGI 12, zero red blood)
+export const MAX_VFX_PARTICLES = 300;
+export const MAX_DEBRIS_ITEMS = 48;
+export const MAX_DAMAGE_POPUPS = 48;
+export const MAX_FROZEN_CORPSES = 16;
+export const CORPSE_FADE_ALPHA_START = 0.65;
+export const CORPSE_FADE_DURATION_SEC = 1.0;
+export const OFFSCREEN_RECYCLE_MARGIN_PX = 100;
+export const ARMOR_SHARD_COLORS: readonly number[] = [0xb0bec5, 0xffab40, 0xce93d8, 0xffe0b2] as const;
 
 // Colorblind-safe palette (Context.md §5.6)
 export const PALETTE = {

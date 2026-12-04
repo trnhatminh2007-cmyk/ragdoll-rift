@@ -45,6 +45,8 @@ export interface WaveWorldPort {
   getPlayerPosition(out: PositionSnapshot): boolean;
   getActiveBossInfo(out: BossInfoSnapshot): boolean;
   healPlayerFraction(fraction: number): number;
+  getPlayerHpFraction(): number;
+  setStressImmortal(enabled: boolean): void;
   respawnBarrels(): void;
   triggerShockwave(
     originX: number,

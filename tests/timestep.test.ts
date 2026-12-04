@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FIXED_DT, FIXED_DT_SEC, MAX_FRAME_DELTA_MS } from '../src/config/constants';
+import {
+  BOSS_KILL_SLOW_MO_DURATION_SEC,
+  BOSS_KILL_SLOW_MO_SCALE,
+  FIXED_DT,
+  FIXED_DT_SEC,
+  MAX_FRAME_DELTA_MS,
+} from '../src/config/constants';
 import { FixedTimestep } from '../src/core/FixedTimestep';
 
 describe('FixedTimestep (60Hz Accumulator & Accumulator-Safe Hit-Stop)', () => {
@@ -135,5 +141,99 @@ describe('FixedTimestep (60Hz Accumulator & Accumulator-Safe Hit-Stop)', () => {
     expect(ts.advance(16.6667, onStep)).toBe(1);
     expect(onStep).toHaveBeenCalledTimes(1);
     expect(Number.isFinite(ts.accumulatorMs)).toBe(true);
+  });
+
+  it('runs triggerSlowMo(0.3, 0.25) for 0.3s real time at 0.25x accumulator rate while passing FIXED_DT_SEC', () => {
+    const ts = new FixedTimestep();
+    const observedDts: number[] = [];
+
+    expect(BOSS_KILL_SLOW_MO_DURATION_SEC).toBe(0.3);
+    expect(BOSS_KILL_SLOW_MO_SCALE).toBe(0.25);
+
+    ts.triggerSlowMo(0.3, 0.25);
+    expect(ts.isSlowMoActive).toBe(true);
+    expect(ts.slowMoRemainingSec).toBeCloseTo(0.3, 6);
+    expect(ts.slowMoScale).toBeCloseTo(0.25, 6);
+
+    // 18 frames * 16.666667ms = 300ms real time -> ~75ms scaled -> 4 fixed physics steps (not 18)
+    let totalSteps = 0;
+    for (let i = 0; i < 18; i++) {
+      totalSteps += ts.advance(FIXED_DT, (dtSec) => {
+        observedDts.push(dtSec);
+        return 0;
+      });
+    }
+
+    expect(totalSteps).toBe(4);
+    expect(observedDts).toHaveLength(4);
+    for (const dtSec of observedDts) {
+      expect(dtSec).toBeCloseTo(FIXED_DT_SEC, 10);
+    }
+    expect(ts.isSlowMoActive).toBe(false);
+    expect(ts.slowMoRemainingSec).toBe(0);
+    expect(ts.slowMoScale).toBe(1);
+  });
+
+  it('pauses slow-mo countdown cleanly during Hit-Stop without eating slow-mo time and restores slowMoScale = 1 on boundary frame', () => {
+    const ts = new FixedTimestep();
+    const onStep = vi.fn((_dtSec: number) => 0);
+    const onHitStopRender = vi.fn((_clampedDeltaMs: number) => {});
+
+    ts.triggerHitStop(60);
+    ts.triggerSlowMo(0.3, 0.25);
+
+    // 3 frames * 20ms = 60ms real time consumed solely by Hit-Stop
+    for (let i = 0; i < 3; i++) {
+      expect(ts.advance(20, onStep, onHitStopRender)).toBe(0);
+    }
+    expect(onStep).not.toHaveBeenCalled();
+    expect(onHitStopRender).toHaveBeenCalledTimes(3);
+    expect(ts.hitStopRemainingMs).toBe(0);
+    expect(ts.isSlowMoActive).toBe(true);
+    expect(ts.slowMoRemainingSec).toBeCloseTo(0.3, 6);
+    expect(ts.slowMoScale).toBeCloseTo(0.25, 6);
+
+    // Advance 250ms in 50ms chunks -> 50ms remaining slow-mo
+    for (let i = 0; i < 5; i++) {
+      ts.advance(50, onStep);
+    }
+    expect(ts.isSlowMoActive).toBe(true);
+    expect(ts.slowMoRemainingSec).toBeCloseTo(0.05, 6);
+
+    // Boundary frame: 80ms frame = 50ms * 0.25 (12.5ms) + 30ms * 1.0 (30ms) = 42.5ms effective
+    const accBeforeBoundary = ts.accumulatorMs;
+    const stepsOnBoundary = ts.advance(80, onStep);
+    const expectedEffectiveAfter = accBeforeBoundary + (50 * 0.25 + 30) - stepsOnBoundary * FIXED_DT;
+    expect(ts.isSlowMoActive).toBe(false);
+    expect(ts.slowMoRemainingSec).toBe(0);
+    expect(ts.slowMoScale).toBe(1);
+    expect(ts.accumulatorMs).toBeCloseTo(expectedEffectiveAfter, 4);
+  });
+
+  it('guards invalid triggerSlowMo arguments and clears slow-mo state on reset()', () => {
+    const ts = new FixedTimestep();
+
+    ts.triggerSlowMo(0, 0.25);
+    ts.triggerSlowMo(-0.5, 0.25);
+    ts.triggerSlowMo(NaN, 0.25);
+    ts.triggerSlowMo(0.3, 0);
+    ts.triggerSlowMo(0.3, -0.2);
+    ts.triggerSlowMo(0.3, 1.5);
+    ts.triggerSlowMo(0.3, Infinity);
+    expect(ts.isSlowMoActive).toBe(false);
+    expect(ts.slowMoRemainingSec).toBe(0);
+    expect(ts.slowMoScale).toBe(1);
+
+    ts.triggerSlowMo(0.3, 0.25);
+    ts.triggerHitStop(40);
+    ts.advance(10, () => 0);
+    expect(ts.isSlowMoActive).toBe(true);
+
+    ts.reset();
+    expect(ts.isSlowMoActive).toBe(false);
+    expect(ts.slowMoRemainingSec).toBe(0);
+    expect(ts.slowMoScale).toBe(1);
+    expect(ts.hitStopRemainingMs).toBe(0);
+    expect(ts.accumulatorMs).toBe(0);
   });
 });

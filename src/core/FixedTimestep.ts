@@ -1,9 +1,21 @@
-import { FIXED_DT, FIXED_DT_SEC, MAX_FRAME_DELTA_MS } from '../config/constants';
+import {
+  BOSS_KILL_SLOW_MO_DURATION_SEC,
+  BOSS_KILL_SLOW_MO_SCALE,
+  FIXED_DT,
+  FIXED_DT_SEC,
+  MAX_FRAME_DELTA_MS,
+} from '../config/constants';
 
 export class FixedTimestep {
   readonly fixedDtMs: number = FIXED_DT;
   hitStopRemainingMs = 0;
   accumulatorMs = 0;
+  slowMoRemainingSec = 0;
+  slowMoScale = 1;
+
+  get isSlowMoActive(): boolean {
+    return this.slowMoRemainingSec > 0;
+  }
 
   triggerHitStop(durationMs: number): void {
     if (
@@ -15,9 +27,28 @@ export class FixedTimestep {
     }
   }
 
+  triggerSlowMo(
+    durationSec: number = BOSS_KILL_SLOW_MO_DURATION_SEC,
+    scale: number = BOSS_KILL_SLOW_MO_SCALE,
+  ): void {
+    if (
+      !Number.isFinite(durationSec) ||
+      durationSec <= 0 ||
+      !Number.isFinite(scale) ||
+      scale <= 0 ||
+      scale > 1
+    ) {
+      return;
+    }
+    this.slowMoScale = this.slowMoRemainingSec > 0 ? Math.min(this.slowMoScale, scale) : scale;
+    this.slowMoRemainingSec = Math.max(this.slowMoRemainingSec, durationSec);
+  }
+
   reset(): void {
     this.hitStopRemainingMs = 0;
     this.accumulatorMs = 0;
+    this.slowMoRemainingSec = 0;
+    this.slowMoScale = 1;
   }
 
   advance(
@@ -36,7 +67,28 @@ export class FixedTimestep {
       return 0;
     }
 
-    this.accumulatorMs += clampedDelta;
+    let effectiveDeltaMs: number;
+    if (this.slowMoRemainingSec > 0) {
+      const clampedSec = clampedDelta * 0.001;
+      if (clampedSec <= this.slowMoRemainingSec + 1e-9) {
+        effectiveDeltaMs = clampedDelta * this.slowMoScale;
+        this.slowMoRemainingSec -= clampedSec;
+        if (this.slowMoRemainingSec <= 1e-9) {
+          this.slowMoRemainingSec = 0;
+          this.slowMoScale = 1;
+        }
+      } else {
+        const slowPartMs = this.slowMoRemainingSec * 1000;
+        const normalPartMs = clampedDelta - slowPartMs;
+        effectiveDeltaMs = slowPartMs * this.slowMoScale + normalPartMs;
+        this.slowMoRemainingSec = 0;
+        this.slowMoScale = 1;
+      }
+    } else {
+      effectiveDeltaMs = clampedDelta;
+    }
+
+    this.accumulatorMs += effectiveDeltaMs;
     let steps = 0;
 
     while (this.accumulatorMs >= this.fixedDtMs) {

@@ -5,20 +5,24 @@ import {
   Particle,
   ParticleContainer,
   Rectangle,
+  Sprite,
   Text,
   TextStyle,
   Texture,
 } from 'pixi.js';
-import { Howler } from 'howler';
+import type { AudioController } from '../audio/AudioManager';
 import {
   ARENA_HEIGHT_M,
   ARENA_PLATFORMS,
   ARENA_WIDTH_M,
   ARM_HEIGHT_M,
   ARM_WIDTH_M,
+  ARMOR_SHARD_COLORS,
   BOUNCE_PAD_COOLDOWN_SEC,
   BOUNCE_PAD_DEFS,
   CORPSE_DESPAWN_SEC,
+  CORPSE_FADE_ALPHA_START,
+  CORPSE_FADE_DURATION_SEC,
   ENEMY_ARCHETYPES,
   EXPLOSIVE_BARREL_DEFS,
   FIXED_DT_SEC,
@@ -27,6 +31,11 @@ import {
   LEG_HEIGHT_M,
   LEG_WIDTH_M,
   MAX_ACTIVE_SUPPLY_DROPS,
+  MAX_DAMAGE_POPUPS,
+  MAX_DEBRIS_ITEMS,
+  MAX_FROZEN_CORPSES,
+  MAX_VFX_PARTICLES,
+  OFFSCREEN_RECYCLE_MARGIN_PX,
   OverheadIconKind,
   PALETTE,
   PIXELS_PER_METER,
@@ -41,7 +50,14 @@ import {
 import { STRINGS } from '../config/strings';
 import { InputManager, InputState } from '../core/InputManager';
 import { ObjectPool } from '../core/ObjectPool';
-import { HazardEvent, ImpactEvent, PhysicsWorld } from '../core/PhysicsWorld';
+import {
+  CorpseFreezeSnapshot,
+  DamageEvent,
+  HazardEvent,
+  ImpactEvent,
+  KillEvent,
+  PhysicsWorld,
+} from '../core/PhysicsWorld';
 import { RagdollFighter } from '../core/RagdollFactory';
 import type {
   BossInfoSnapshot,
@@ -51,12 +67,15 @@ import type {
 } from '../gameplay/WaveTypes';
 import { STARTER_WEAPONS, WEAPON_SLOT_ORDER } from '../gameplay/WeaponSystem';
 
-const MAX_PARTICLES = 280;
 const HUD_UPDATE_INTERVAL_MS = 100;
 const SHAKE_DECAY_PER_SEC = 14;
 const MAX_SHAKE_PX = 18;
 const TOUCH_JOYSTICK_RADIUS_PX = 60;
 const TOUCH_JOYSTICK_KNOB_RADIUS_PX = 22;
+const POPUP_NORMAL_LIFE_SEC = 0.55;
+const POPUP_CRIT_LIFE_SEC = 0.75;
+const STRESS_VFX_INTERVAL_SEC = 0.22;
+const CORPSE_TEX_SIZE_PX = 32;
 
 export interface CombatSceneRenderState {
   wave: number;
@@ -71,6 +90,14 @@ export interface CombatSceneRenderState {
   supplyDrops: readonly SupplyDropItem[];
   supplyEvents: readonly SupplyEvent[];
   supplyEventCount: number;
+  killEvents?: readonly KillEvent[];
+  killEventCount?: number;
+  damageEvents?: readonly DamageEvent[];
+  damageEventCount?: number;
+  corpseFreezes?: readonly CorpseFreezeSnapshot[];
+  corpseFreezeCount?: number;
+  isWave10Stress?: boolean;
+  slowMoActive?: boolean;
 }
 
 interface FighterVisual {
@@ -85,15 +112,52 @@ interface FighterVisual {
   overheadMarker: Graphics | null;
 }
 
+type ParticleKind = 'spark' | 'smoke' | 'shard';
+
 interface PooledParticle {
   sprite: Particle;
+  kind: ParticleKind;
   vx: number;
   vy: number;
+  angularVelocity: number;
   lifeSec: number;
   maxLifeSec: number;
   startScale: number;
   endScale: number;
+  startAlpha: number;
   gravityScale: number;
+}
+
+interface PooledDebris {
+  sprite: Sprite;
+  vx: number;
+  vy: number;
+  angularVelocity: number;
+  lifeSec: number;
+  maxLifeSec: number;
+  baseScale: number;
+  gravityScale: number;
+}
+
+interface PooledDamagePopup {
+  text: Text;
+  vx: number;
+  vy: number;
+  lifeSec: number;
+  maxLifeSec: number;
+  popScale: number;
+}
+
+interface PooledFrozenCorpse {
+  container: Container;
+  torso: Sprite;
+  head: Sprite;
+  leftArm: Sprite;
+  rightArm: Sprite;
+  leftLeg: Sprite;
+  rightLeg: Sprite;
+  lifeSec: number;
+  maxLifeSec: number;
 }
 
 interface SupplyDropVisual {
@@ -148,7 +212,10 @@ export class ArenaScene {
   private readonly worldContainer = new Container();
   private readonly arenaLayer = new Container();
   private readonly hazardLayer = new Container();
+  private readonly corpseLayer = new Container();
   private readonly fightersLayer = new Container();
+  private readonly debrisLayer = new Container();
+  private readonly damagePopupLayer = new Container();
   private readonly uiLayer = new Container();
 
   private readonly arenaGraphics = new Graphics();
@@ -161,9 +228,28 @@ export class ArenaScene {
   private readonly joystickRing = new Graphics();
   private readonly joystickKnob = new Graphics();
 
-  private particleTexture: Texture | null = null;
+  private vfxAtlasTexture: Texture | null = null;
+  private sparkTexture: Texture | null = null;
+  private smokeTexture: Texture | null = null;
+  private shardTexture: Texture | null = null;
   private particlePool: ObjectPool<PooledParticle> | null = null;
   private readonly activeParticles: PooledParticle[] = [];
+
+  private debrisTexture: Texture | null = null;
+  private debrisPool: ObjectPool<PooledDebris> | null = null;
+  private readonly activeDebris: PooledDebris[] = [];
+
+  private popupNormalStyle!: TextStyle;
+  private popupCritStyle!: TextStyle;
+  private popupPlayerHitStyle!: TextStyle;
+  private popupHealStyle!: TextStyle;
+  private damagePopupPool: ObjectPool<PooledDamagePopup> | null = null;
+  private readonly activeDamagePopups: PooledDamagePopup[] = [];
+
+  private corpseBoxTexture: Texture | null = null;
+  private corpseCircleTexture: Texture | null = null;
+  private frozenCorpsePool: ObjectPool<PooledFrozenCorpse> | null = null;
+  private readonly activeFrozenCorpses: PooledFrozenCorpse[] = [];
 
   private readonly fighterVisuals: FighterVisual[] = [];
   private readonly fighterVisualsById = new Map<number, FighterVisual>();
@@ -173,6 +259,19 @@ export class ArenaScene {
   private fpsText!: Text;
   private controlsText!: Text;
   private audioPromptText!: Text;
+
+  private muteButtonContainer!: Container;
+  private muteButtonBg!: Graphics;
+  private muteButtonText!: Text;
+  private muteButtonWidthPx = 124;
+  private muteButtonHeightPx = 30;
+  private readonly muteButtonHitRect: HitRect = {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  };
+  private lastDisplayedMuted = false;
 
   // Week 3 Combat HUD & Overlay containers
   private readonly combatHudContainer = new Container();
@@ -214,8 +313,13 @@ export class ArenaScene {
 
   private containerElement: HTMLElement | null = null;
   private inputManager: InputManager | null = null;
+  private audioController: AudioController | null = null;
 
   private isCombatMode = false;
+  private isWave10Stress = false;
+  private stressVfxTimerSec = 0;
+  private stressEnemyCursor = 0;
+  private shardColorCursor = 0;
   private displayedWeaponId: WeaponId = 'knight_sword';
   private offsetX = 0;
   private offsetY = 0;
@@ -242,6 +346,22 @@ export class ArenaScene {
   private initialized = false;
   private destroyed = false;
 
+  get activeParticleCount(): number {
+    return this.particlePool?.activeCount ?? 0;
+  }
+
+  get activeDamagePopupCount(): number {
+    return this.damagePopupPool?.activeCount ?? 0;
+  }
+
+  get activeFrozenCorpseCount(): number {
+    return this.frozenCorpsePool?.activeCount ?? 0;
+  }
+
+  get activeDebrisCount(): number {
+    return this.debrisPool?.activeCount ?? 0;
+  }
+
   private readonly handleResize = (): void => {
     if (!this.initialized || this.destroyed) {
       return;
@@ -251,18 +371,13 @@ export class ArenaScene {
   };
 
   private readonly handleFirstGesture = (): void => {
-    if (this.audioUnlocked) {
+    if (this.audioUnlocked && this.audioController?.isUnlocked !== false) {
       return;
     }
+    this.audioController?.unlock();
     this.audioUnlocked = true;
     if (this.audioPromptText !== undefined) {
       this.audioPromptText.visible = false;
-    }
-    const ctx: AudioContext | undefined = Howler.ctx;
-    if (ctx !== undefined && ctx !== null && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {
-        // Safe no-op when browser autoplay policy defers WebAudio
-      });
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this.handleFirstGesture);
@@ -270,14 +385,31 @@ export class ArenaScene {
     }
   };
 
+  private readonly handleMuteKeyDown = (e: KeyboardEvent): void => {
+    if (
+      e.code === 'KeyM' &&
+      !e.repeat &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    ) {
+      this.handleFirstGesture();
+      this.toggleAudioMute();
+    }
+  };
+
   async init(
     containerElement: HTMLElement,
     physics: PhysicsWorld,
     inputManager: InputManager,
+    audioController?: AudioController,
+    options?: { isWave10Stress?: boolean },
   ): Promise<void> {
     this.containerElement = containerElement;
     this.inputManager = inputManager;
+    this.audioController = audioController ?? null;
     this.isCombatMode = physics.arenaMode === 'combat';
+    this.isWave10Stress = Boolean(options?.isWave10Stress);
     this.displayedWeaponId = physics.getActiveWeaponId();
 
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -304,7 +436,9 @@ export class ArenaScene {
 
     this.worldContainer.addChild(this.arenaLayer);
     this.worldContainer.addChild(this.hazardLayer);
+    this.worldContainer.addChild(this.corpseLayer);
     this.worldContainer.addChild(this.fightersLayer);
+    this.worldContainer.addChild(this.debrisLayer);
 
     this.buildArenaGraphics();
     this.arenaLayer.addChild(this.arenaGraphics);
@@ -315,8 +449,14 @@ export class ArenaScene {
     }
 
     this.buildParticleSystem();
+    this.worldContainer.addChild(this.damagePopupLayer);
+    this.buildDebrisSystem();
+    this.buildDamagePopupSystem();
+    this.buildFrozenCorpseSystem();
+
     this.syncFighterVisuals(physics);
     this.buildHudTexts();
+    this.buildMuteButton();
     this.buildCombatHud();
     this.buildTouchJoystick();
 
@@ -339,18 +479,33 @@ export class ArenaScene {
       window.addEventListener('keydown', this.handleFirstGesture, {
         passive: true,
       });
+      window.addEventListener('keydown', this.handleMuteKeyDown);
     }
 
     this.initialized = true;
   }
 
   private hitTestHudControls(clientX: number, clientY: number): boolean {
-    if (!this.initialized || this.destroyed || !this.isCombatMode) {
+    if (!this.initialized || this.destroyed) {
       return false;
     }
     const rect = this.app.canvas.getBoundingClientRect();
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;
+
+    const muteRect = this.muteButtonHitRect;
+    if (
+      localX >= muteRect.x &&
+      localX <= muteRect.x + muteRect.width &&
+      localY >= muteRect.y &&
+      localY <= muteRect.y + muteRect.height
+    ) {
+      return true;
+    }
+
+    if (!this.isCombatMode) {
+      return false;
+    }
 
     if (this.combatHudContainer.visible) {
       for (let i = 0; i < this.weaponPillHitRects.length; i++) {
@@ -563,19 +718,61 @@ export class ArenaScene {
   }
 
   private buildParticleSystem(): void {
-    const circleG = new Graphics().circle(6, 6, 6).fill(0xffffff);
-    const tex = this.app.renderer.generateTexture(circleG);
-    circleG.destroy();
-    this.particleTexture = tex;
+    const atlasG = new Graphics();
+    // Slot 0 (0..16): spark - elongated diamond
+    atlasG
+      .moveTo(1, 8)
+      .lineTo(8, 5)
+      .lineTo(15, 8)
+      .lineTo(8, 11)
+      .closePath()
+      .fill(0xffffff);
+    // Slot 1 (16..32): smoke - soft puff circle
+    atlasG
+      .circle(24, 8, 7)
+      .fill({ color: 0xffffff, alpha: 0.45 })
+      .circle(24, 8, 4.5)
+      .fill({ color: 0xffffff, alpha: 0.92 });
+    // Slot 2 (32..48): shard - faceted armor shard polygon
+    atlasG
+      .moveTo(35, 3)
+      .lineTo(45, 5)
+      .lineTo(43, 13)
+      .lineTo(34, 11)
+      .closePath()
+      .fill(0xffffff);
+
+    const atlasTex = this.app.renderer.generateTexture({
+      target: atlasG,
+      frame: new Rectangle(0, 0, 48, 16),
+    });
+    atlasG.destroy();
+    this.vfxAtlasTexture = atlasTex;
+
+    const sparkTex = new Texture({
+      source: atlasTex.source,
+      frame: new Rectangle(0, 0, 16, 16),
+    });
+    const smokeTex = new Texture({
+      source: atlasTex.source,
+      frame: new Rectangle(16, 0, 16, 16),
+    });
+    const shardTex = new Texture({
+      source: atlasTex.source,
+      frame: new Rectangle(32, 0, 16, 16),
+    });
+    this.sparkTexture = sparkTex;
+    this.smokeTexture = smokeTex;
+    this.shardTexture = shardTex;
 
     const container = new ParticleContainer<Particle>({
-      texture: tex,
+      texture: atlasTex,
       dynamicProperties: {
         position: true,
         rotation: true,
         vertex: true,
         color: true,
-        uvs: false,
+        uvs: true,
       },
     });
     this.worldContainer.addChild(container);
@@ -583,7 +780,7 @@ export class ArenaScene {
     this.particlePool = new ObjectPool<PooledParticle>(
       () => {
         const sprite = new Particle({
-          texture: tex,
+          texture: sparkTex,
           anchorX: 0.5,
           anchorY: 0.5,
           x: -9999,
@@ -596,12 +793,15 @@ export class ArenaScene {
         container.addParticle(sprite);
         return {
           sprite,
+          kind: 'spark',
           vx: 0,
           vy: 0,
+          angularVelocity: 0,
           lifeSec: 0,
           maxLifeSec: 1,
           startScale: 1,
           endScale: 0,
+          startAlpha: 1,
           gravityScale: 0,
         };
       },
@@ -611,9 +811,185 @@ export class ArenaScene {
         item.sprite.scaleY = 0;
         item.sprite.x = -9999;
         item.sprite.y = -9999;
+        item.sprite.rotation = 0;
+        item.lifeSec = 0;
+        item.angularVelocity = 0;
+      },
+      MAX_VFX_PARTICLES,
+    );
+  }
+
+  private buildDebrisSystem(): void {
+    const debrisG = new Graphics()
+      .moveTo(2, 1)
+      .lineTo(10, 2)
+      .lineTo(11, 8)
+      .lineTo(4, 11)
+      .lineTo(1, 6)
+      .closePath()
+      .fill(0xffffff);
+    const tex = this.app.renderer.generateTexture({
+      target: debrisG,
+      frame: new Rectangle(0, 0, 12, 12),
+    });
+    debrisG.destroy();
+    this.debrisTexture = tex;
+
+    this.debrisPool = new ObjectPool<PooledDebris>(
+      () => {
+        const sprite = new Sprite(tex);
+        sprite.anchor.set(0.5);
+        sprite.visible = false;
+        sprite.alpha = 0;
+        this.debrisLayer.addChild(sprite);
+        return {
+          sprite,
+          vx: 0,
+          vy: 0,
+          angularVelocity: 0,
+          lifeSec: 0,
+          maxLifeSec: 0.6,
+          baseScale: 1,
+          gravityScale: 1.35,
+        };
+      },
+      (item) => {
+        item.sprite.visible = false;
+        item.sprite.alpha = 0;
+        item.sprite.position.set(-9999, -9999);
+        item.sprite.rotation = 0;
         item.lifeSec = 0;
       },
-      MAX_PARTICLES,
+      MAX_DEBRIS_ITEMS,
+    );
+  }
+
+  private buildDamagePopupSystem(): void {
+    this.popupNormalStyle = new TextStyle({
+      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontSize: 16,
+      fontWeight: '800',
+      fill: PALETTE.PLAYER_OUTLINE,
+      stroke: { color: 0x0b0f17, width: 3 },
+    });
+    this.popupCritStyle = new TextStyle({
+      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontSize: 24,
+      fontWeight: '900',
+      fill: PALETTE.PLAYER_ACCENT,
+      stroke: { color: 0x0b0f17, width: 4 },
+    });
+    this.popupPlayerHitStyle = new TextStyle({
+      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontSize: 17,
+      fontWeight: '800',
+      fill: PALETTE.ENEMY_PRIMARY,
+      stroke: { color: 0x0b0f17, width: 3 },
+    });
+    this.popupHealStyle = new TextStyle({
+      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontSize: 18,
+      fontWeight: '800',
+      fill: HAZARD_PALETTE.SUPPLY_APPLE_PRIMARY,
+      stroke: { color: 0x0b0f17, width: 3 },
+    });
+
+    this.damagePopupPool = new ObjectPool<PooledDamagePopup>(
+      () => {
+        const text = new Text({ text: '', style: this.popupNormalStyle });
+        text.anchor.set(0.5, 0.5);
+        text.visible = false;
+        text.alpha = 0;
+        this.damagePopupLayer.addChild(text);
+        return {
+          text,
+          vx: 0,
+          vy: 0,
+          lifeSec: 0,
+          maxLifeSec: POPUP_NORMAL_LIFE_SEC,
+          popScale: 1,
+        };
+      },
+      (item) => {
+        item.text.visible = false;
+        item.text.alpha = 0;
+        item.text.position.set(-9999, -9999);
+        item.text.scale.set(1);
+        item.lifeSec = 0;
+      },
+      MAX_DAMAGE_POPUPS,
+    );
+  }
+
+  private buildFrozenCorpseSystem(): void {
+    const boxG = new Graphics()
+      .roundRect(1, 1, CORPSE_TEX_SIZE_PX - 2, CORPSE_TEX_SIZE_PX - 2, 5)
+      .fill(0xffffff)
+      .stroke({ color: 0xeceff1, width: 2 });
+    this.corpseBoxTexture = this.app.renderer.generateTexture({
+      target: boxG,
+      frame: new Rectangle(0, 0, CORPSE_TEX_SIZE_PX, CORPSE_TEX_SIZE_PX),
+    });
+    boxG.destroy();
+
+    const circleG = new Graphics()
+      .circle(CORPSE_TEX_SIZE_PX * 0.5, CORPSE_TEX_SIZE_PX * 0.5, CORPSE_TEX_SIZE_PX * 0.5 - 2)
+      .fill(0xffffff)
+      .stroke({ color: 0xeceff1, width: 2 });
+    this.corpseCircleTexture = this.app.renderer.generateTexture({
+      target: circleG,
+      frame: new Rectangle(0, 0, CORPSE_TEX_SIZE_PX, CORPSE_TEX_SIZE_PX),
+    });
+    circleG.destroy();
+
+    const boxTex = this.corpseBoxTexture;
+    const circleTex = this.corpseCircleTexture;
+
+    this.frozenCorpsePool = new ObjectPool<PooledFrozenCorpse>(
+      () => {
+        const container = new Container();
+        container.visible = false;
+        container.alpha = 0;
+
+        const leftLeg = new Sprite(boxTex);
+        leftLeg.anchor.set(0.5);
+        const rightLeg = new Sprite(boxTex);
+        rightLeg.anchor.set(0.5);
+        const leftArm = new Sprite(boxTex);
+        leftArm.anchor.set(0.5);
+        const torso = new Sprite(boxTex);
+        torso.anchor.set(0.5);
+        const head = new Sprite(circleTex);
+        head.anchor.set(0.5);
+        const rightArm = new Sprite(boxTex);
+        rightArm.anchor.set(0.5);
+
+        container.addChild(leftLeg);
+        container.addChild(rightLeg);
+        container.addChild(leftArm);
+        container.addChild(torso);
+        container.addChild(head);
+        container.addChild(rightArm);
+        this.corpseLayer.addChild(container);
+
+        return {
+          container,
+          torso,
+          head,
+          leftArm,
+          rightArm,
+          leftLeg,
+          rightLeg,
+          lifeSec: 0,
+          maxLifeSec: CORPSE_FADE_DURATION_SEC,
+        };
+      },
+      (item) => {
+        item.container.visible = false;
+        item.container.alpha = 0;
+        item.lifeSec = 0;
+      },
+      MAX_FROZEN_CORPSES,
     );
   }
 
@@ -1004,6 +1380,58 @@ export class ArenaScene {
     this.uiLayer.addChild(this.audioPromptText);
   }
 
+  private buildMuteButton(): void {
+    this.muteButtonContainer = new Container();
+    this.muteButtonContainer.eventMode = 'static';
+    this.muteButtonContainer.cursor = 'pointer';
+
+    this.muteButtonBg = new Graphics();
+    const initialMuted = this.audioController?.isMuted ?? false;
+    this.lastDisplayedMuted = initialMuted;
+    this.muteButtonText = new Text({
+      text: initialMuted ? STRINGS.HUD_MUTE_ON : STRINGS.HUD_MUTE_OFF,
+      style: new TextStyle({
+        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontSize: 12,
+        fontWeight: '700',
+        fill: PALETTE.PLAYER_OUTLINE,
+      }),
+    });
+    this.muteButtonText.anchor.set(0.5, 0.5);
+
+    this.muteButtonContainer.on('pointerdown', () => {
+      this.handleFirstGesture();
+      this.toggleAudioMute();
+    });
+
+    this.muteButtonContainer.addChild(this.muteButtonBg);
+    this.muteButtonContainer.addChild(this.muteButtonText);
+    this.uiLayer.addChild(this.muteButtonContainer);
+  }
+
+  private toggleAudioMute(): void {
+    if (this.audioController === null) {
+      return;
+    }
+    const muted = this.audioController.toggleMute();
+    this.updateMuteButtonLabel(muted);
+    if (!muted) {
+      this.audioController.playSfx('ui_click');
+    }
+  }
+
+  private updateMuteButtonLabel(muted: boolean): void {
+    this.lastDisplayedMuted = muted;
+    if (this.muteButtonText !== undefined) {
+      this.muteButtonText.text = muted
+        ? STRINGS.HUD_MUTE_ON
+        : STRINGS.HUD_MUTE_OFF;
+      this.muteButtonText.style.fill = muted
+        ? PALETTE.ENEMY_OUTLINE
+        : PALETTE.PLAYER_OUTLINE;
+    }
+  }
+
   private buildCombatHud(): void {
     this.combatHudContainer.visible = this.isCombatMode;
     this.bossHudContainer.visible = false;
@@ -1074,6 +1502,10 @@ export class ArenaScene {
       label.anchor.set(0.5, 0.5);
 
       container.on('pointerdown', () => {
+        this.handleFirstGesture();
+        if (weaponId === this.displayedWeaponId) {
+          this.audioController?.playSfx('ui_click');
+        }
         this.inputManager?.queueWeaponSlot(slot);
       });
 
@@ -1186,6 +1618,8 @@ export class ArenaScene {
     });
     this.restartButtonText.anchor.set(0.5, 0.5);
     this.restartButtonContainer.on('pointerdown', () => {
+      this.handleFirstGesture();
+      this.audioController?.playSfx('ui_click');
       this.inputManager?.queueReset();
     });
     this.restartButtonContainer.addChild(this.restartButtonBg);
@@ -1233,6 +1667,9 @@ export class ArenaScene {
     this.hazardLayer.position.set(this.offsetX, this.offsetY);
     this.hazardLayer.scale.set(this.scaleRatio);
 
+    this.corpseLayer.position.set(this.offsetX, this.offsetY);
+    this.corpseLayer.scale.set(this.scaleRatio);
+
     for (let i = 0; i < this.fighterVisuals.length; i++) {
       this.applyVisualScale(this.fighterVisuals[i], this.scaleRatio);
     }
@@ -1242,8 +1679,71 @@ export class ArenaScene {
     this.titleText.position.set(padX, padY);
     this.statusText.position.set(padX, padY + 24);
     this.fpsText.position.set(this.viewportWidth - padX, padY);
+    this.layoutMuteButton(padX, padY);
     this.layoutCombatHud(padX, padY);
+    this.fitLeftHudTextsToMuteBoundary(padX);
     this.layoutBottomHudTexts(padX, padY);
+  }
+
+  private fitTextToMaxWidth(text: Text, maxWidth: number): void {
+    text.scale.set(1);
+    if (text.width > maxWidth && text.width > 0) {
+      text.scale.set(maxWidth / text.width);
+    }
+  }
+
+  private fitLeftHudTextsToMuteBoundary(padX = 16): void {
+    const muteLeft = this.muteButtonHitRect.x;
+    if (muteLeft <= padX + 80) {
+      return;
+    }
+    const maxLeftW = Math.max(80, muteLeft - padX - 8);
+    if (this.statusText !== undefined) {
+      this.fitTextToMaxWidth(this.statusText, maxLeftW);
+    }
+    if (this.waveStatusText !== undefined) {
+      this.fitTextToMaxWidth(this.waveStatusText, maxLeftW);
+    }
+    if (this.weaponLabelText !== undefined) {
+      this.fitTextToMaxWidth(this.weaponLabelText, maxLeftW);
+    }
+  }
+
+  private layoutMuteButton(padX: number, padY: number): void {
+    const isCompact = this.viewportWidth < 680;
+    const isMobileTouch = isCompact || this.lastDisplayedTouch;
+    const muteW = isCompact ? 112 : 124;
+    const muteH = isMobileTouch ? 48 : 30;
+    const muteX = this.viewportWidth - padX - muteW;
+    const muteY = padY + 24;
+
+    if (
+      muteW !== this.muteButtonWidthPx ||
+      muteH !== this.muteButtonHeightPx ||
+      this.muteButtonBg.width === 0
+    ) {
+      this.muteButtonWidthPx = muteW;
+      this.muteButtonHeightPx = muteH;
+      this.muteButtonBg
+        .clear()
+        .roundRect(0, 0, muteW, muteH, 6)
+        .fill({ color: 0x161c28, alpha: 0.88 })
+        .stroke({ color: PALETTE.ARENA_BORDER, width: 1.5 });
+      this.muteButtonContainer.hitArea = new Rectangle(0, 0, muteW, muteH);
+    }
+
+    this.muteButtonContainer.position.set(muteX, muteY);
+    this.muteButtonText.scale.set(1);
+    const maxTextW = Math.max(20, muteW - 10);
+    if (this.muteButtonText.width > maxTextW) {
+      this.muteButtonText.scale.set(maxTextW / this.muteButtonText.width);
+    }
+    this.muteButtonText.position.set(muteW * 0.5, muteH * 0.5);
+
+    this.muteButtonHitRect.x = muteX;
+    this.muteButtonHitRect.y = muteY;
+    this.muteButtonHitRect.width = muteW;
+    this.muteButtonHitRect.height = muteH;
   }
 
   private layoutCombatHud(padX: number, padY: number): void {
@@ -1254,9 +1754,9 @@ export class ArenaScene {
     const isCompact = this.viewportWidth < 680;
     const isMobileTouch = isCompact || this.lastDisplayedTouch;
 
-    // HP Bar
+    // HP Bar (leave clear horizontal room on narrow portrait for top-right Mute button)
     const nextHpBarW = isCompact
-      ? clamp(this.viewportWidth - 190, 110, 190)
+      ? clamp(this.viewportWidth - 250, 100, 160)
       : 220;
     if (nextHpBarW !== this.hpBarWidthPx) {
       this.hpBarWidthPx = nextHpBarW;
@@ -1416,14 +1916,20 @@ export class ArenaScene {
 
   resetEffects(): void {
     this.shakeIntensityPx = 0;
+    this.stressVfxTimerSec = 0;
     this.worldContainer.position.set(0, 0);
 
-    while (this.activeParticles.length > 0) {
-      const p = this.activeParticles.pop();
-      if (p !== undefined && this.particlePool !== null) {
-        this.particlePool.release(p);
-      }
-    }
+    this.activeParticles.length = 0;
+    this.particlePool?.releaseAll();
+
+    this.activeDebris.length = 0;
+    this.debrisPool?.releaseAll();
+
+    this.activeDamagePopups.length = 0;
+    this.damagePopupPool?.releaseAll();
+
+    this.activeFrozenCorpses.length = 0;
+    this.frozenCorpsePool?.releaseAll();
 
     for (let i = this.fighterVisuals.length - 1; i >= 0; i--) {
       const v = this.fighterVisuals[i];
@@ -1530,9 +2036,10 @@ export class ArenaScene {
       }
 
       if (f.dead) {
+        const fadeFrac = clamp(f.deathTimerSec / CORPSE_DESPAWN_SEC, 0, 1);
         const fadeAlpha = f.isPlayer
           ? 0.45
-          : Math.max(0.15, 1 - f.deathTimerSec / CORPSE_DESPAWN_SEC);
+          : 1 - (1 - CORPSE_FADE_ALPHA_START) * fadeFrac;
         this.setFighterVisualAlpha(v, fadeAlpha);
         if (v.overheadMarker !== null) {
           v.overheadMarker.visible = false;
@@ -1559,9 +2066,13 @@ export class ArenaScene {
       }
     }
 
-    // Sync combat hazards & supply drops
+    // Sync combat hazards, supply drops, kills, damage popups & frozen corpses
     if (this.isCombatMode) {
-      for (let i = 0; i < physics.barrels.length && i < this.barrelGraphics.length; i++) {
+      for (
+        let i = 0;
+        i < physics.barrels.length && i < this.barrelGraphics.length;
+        i++
+      ) {
         this.barrelGraphics[i].visible = !physics.barrels[i].exploded;
       }
 
@@ -1573,20 +2084,58 @@ export class ArenaScene {
       this.updateBouncePadAnimations(dtSec);
     }
 
-    // Spawn PEGI 12 electric sparks + white impact smoke for weapon impact events
+    // Spawn PEGI 12 electric sparks, smoke, armor shards & velocity-scaled shake for impacts
     for (let i = 0; i < hitEventCount; i++) {
       const ev = hitEvents[i];
+      const speedNorm = ev.isCrit
+        ? clamp((ev.relSpeed - 5) / 10, 0, 1)
+        : clamp((ev.relSpeed - 2) / 8, 0, 1);
+      const impactShake = ev.isCrit ? 8 + speedNorm * 8 : 2 + speedNorm * 5;
+      this.shakeIntensityPx = Math.min(
+        MAX_SHAKE_PX,
+        this.shakeIntensityPx + impactShake,
+      );
+
       this.spawnBurstVfx(
         ev.worldX,
         ev.worldY,
         ev.intensity,
         PALETTE.SPARK_COLOR,
         PALETTE.SMOKE_COLOR,
-        true,
+        false,
       );
+
+      const targetArch = this.findFighterArchetype(physics, ev.targetFighterId);
+      const isArmoredTarget =
+        targetArch === 'boss_golem' ||
+        targetArch === 'boss_dragon' ||
+        targetArch === 'golem_small';
+
+      if (ev.isCrit || isArmoredTarget) {
+        const shardCount = ev.isCrit ? 7 : 4;
+        this.spawnArmorShards(ev.worldX, ev.worldY, shardCount, ev.intensity);
+      }
+
+      if (ev.isCrit) {
+        this.spawnDebrisBurst(
+          ev.worldX,
+          ev.worldY,
+          3,
+          ev.intensity,
+          PALETTE.PLAYER_ACCENT,
+        );
+      }
+    }
+
+    // Wave 10 stress continuous showcase VFX
+    if (this.isWave10Stress || combatState?.isWave10Stress) {
+      this.emitWave10StressVfx(physics, dtSec);
     }
 
     this.updateShakeAndParticles(dtSec);
+    this.updateDebris(dtSec);
+    this.updateDamagePopups(dtSec);
+    this.updateFrozenCorpses(dtSec);
     this.updateTouchOverlay(input);
     this.updateHudThrottled(nowMs, physics, input, fps, combatState);
 
@@ -1601,6 +2150,9 @@ export class ArenaScene {
     const dtSec = Math.min(Math.max(rawDeltaMs, 0), 100) * 0.001;
     this.updateBouncePadAnimations(dtSec);
     this.updateShakeAndParticles(dtSec);
+    this.updateDebris(dtSec);
+    this.updateDamagePopups(dtSec);
+    this.updateFrozenCorpses(dtSec);
     this.app.render();
   }
 
@@ -1622,6 +2174,23 @@ export class ArenaScene {
     }
   }
 
+  private findFighterArchetype(
+    physics: PhysicsWorld,
+    fighterId: number,
+  ): RagdollFighter['archetype'] {
+    const visual = this.fighterVisualsById.get(fighterId);
+    if (visual !== undefined) {
+      return visual.fighter.archetype;
+    }
+    for (let i = 0; i < physics.allFighters.length; i++) {
+      const f = physics.allFighters[i];
+      if (f.fighterId === fighterId) {
+        return f.archetype;
+      }
+    }
+    return null;
+  }
+
   private processCombatVfx(combatState: CombatSceneRenderState): void {
     for (let i = 0; i < combatState.hazardEventCount; i++) {
       const ev = combatState.hazardEvents[i];
@@ -1634,6 +2203,14 @@ export class ArenaScene {
           PALETTE.SMOKE_COLOR,
           true,
         );
+        this.spawnArmorShards(ev.worldX, ev.worldY, 8, 1.5);
+        this.spawnDebrisBurst(
+          ev.worldX,
+          ev.worldY,
+          7,
+          1.6,
+          HAZARD_PALETTE.BARREL_PRIMARY,
+        );
       } else if (ev.kind === 'shockwave_blast') {
         this.spawnBurstVfx(
           ev.worldX,
@@ -1642,6 +2219,14 @@ export class ArenaScene {
           PALETTE.PLAYER_PRIMARY,
           PALETTE.SPARK_COLOR,
           true,
+        );
+        this.spawnArmorShards(ev.worldX, ev.worldY, 6, 1.35);
+        this.spawnDebrisBurst(
+          ev.worldX,
+          ev.worldY,
+          6,
+          1.4,
+          PALETTE.PLAYER_PRIMARY,
         );
       } else if (ev.kind === 'spike_kill') {
         this.spawnBurstVfx(
@@ -1680,6 +2265,9 @@ export class ArenaScene {
           HAZARD_PALETTE.SUPPLY_APPLE_ACCENT,
           false,
         );
+        if (ev.amount > 0) {
+          this.spawnHealPopup(ev.worldX, ev.worldY, ev.amount);
+        }
       } else if (ev.kind === 'spawn') {
         this.spawnBurstVfx(
           ev.worldX,
@@ -1689,6 +2277,52 @@ export class ArenaScene {
           PALETTE.SMOKE_COLOR,
           false,
         );
+      }
+    }
+
+    const killCount = combatState.killEventCount ?? 0;
+    const killEvents = combatState.killEvents;
+    if (killEvents !== undefined) {
+      for (let i = 0; i < killCount; i++) {
+        const kv = killEvents[i];
+        this.spawnDeathSmokePuff(kv.worldX, kv.worldY, kv.isBoss ? 1.5 : 1.0);
+        if (kv.isBoss) {
+          this.spawnArmorShards(kv.worldX, kv.worldY, 10, 1.5);
+          this.spawnDebrisBurst(
+            kv.worldX,
+            kv.worldY,
+            8,
+            1.5,
+            PALETTE.PLAYER_ACCENT,
+          );
+          this.shakeIntensityPx = Math.min(
+            MAX_SHAKE_PX,
+            this.shakeIntensityPx + 12,
+          );
+        }
+      }
+    }
+
+    const damageCount = combatState.damageEventCount ?? 0;
+    const damageEvents = combatState.damageEvents;
+    if (damageEvents !== undefined) {
+      for (let i = 0; i < damageCount; i++) {
+        const dv = damageEvents[i];
+        this.spawnDamagePopup(
+          dv.worldX,
+          dv.worldY,
+          dv.amount,
+          dv.isCrit,
+          dv.isPlayerTarget,
+        );
+      }
+    }
+
+    const corpseFreezeCount = combatState.corpseFreezeCount ?? 0;
+    const corpseFreezes = combatState.corpseFreezes;
+    if (corpseFreezes !== undefined) {
+      for (let i = 0; i < corpseFreezeCount; i++) {
+        this.spawnFrozenCorpse(corpseFreezes[i]);
       }
     }
   }
@@ -1725,6 +2359,15 @@ export class ArenaScene {
     graphic.rotation = -body.getAngle();
   }
 
+  private isOffScreen(screenX: number, screenY: number): boolean {
+    return (
+      screenX < -OFFSCREEN_RECYCLE_MARGIN_PX ||
+      screenX > this.viewportWidth + OFFSCREEN_RECYCLE_MARGIN_PX ||
+      screenY < -OFFSCREEN_RECYCLE_MARGIN_PX ||
+      screenY > this.viewportHeight + OFFSCREEN_RECYCLE_MARGIN_PX
+    );
+  }
+
   private spawnBurstVfx(
     worldX: number,
     worldY: number,
@@ -1742,7 +2385,11 @@ export class ArenaScene {
       );
     }
 
-    if (this.particlePool === null) {
+    if (
+      this.particlePool === null ||
+      this.sparkTexture === null ||
+      this.smokeTexture === null
+    ) {
       return;
     }
 
@@ -1752,56 +2399,425 @@ export class ArenaScene {
 
     const sparkCount = Math.round(7 + clampedIntensity * 4);
     for (let i = 0; i < sparkCount; i++) {
-      if (this.particlePool.activeCount >= MAX_PARTICLES) {
+      if (this.particlePool.activeCount >= MAX_VFX_PARTICLES) {
         break;
       }
       const p = this.particlePool.acquire();
       const angle = Math.random() * Math.PI * 2;
       const speed =
-        (140 + Math.random() * 240) * clampedIntensity * this.scaleRatio;
+        (160 + Math.random() * 260) * clampedIntensity * this.scaleRatio;
+      p.kind = 'spark';
       p.vx = Math.cos(angle) * speed;
       p.vy = Math.sin(angle) * speed - 40 * this.scaleRatio;
+      p.angularVelocity = 0;
       p.maxLifeSec = 0.18 + Math.random() * 0.14;
       p.lifeSec = p.maxLifeSec;
-      p.startScale = (0.7 + Math.random() * 0.5) * this.scaleRatio;
-      p.endScale = 0.05 * this.scaleRatio;
+      p.startScale = (0.75 + Math.random() * 0.5) * this.scaleRatio;
+      p.endScale = 0.08 * this.scaleRatio;
+      p.startAlpha = 1;
       p.gravityScale = 0.7;
 
+      p.sprite.texture = this.sparkTexture;
       p.sprite.x = screenX;
       p.sprite.y = screenY;
       p.sprite.tint = sparkColor;
       p.sprite.alpha = 1;
-      p.sprite.scaleX = p.startScale * 1.6;
-      p.sprite.scaleY = p.startScale * 0.55;
-      p.sprite.rotation = angle;
+      p.sprite.scaleX = p.startScale * 1.35;
+      p.sprite.scaleY = p.startScale * 0.75;
+      p.sprite.rotation = Math.atan2(p.vy, p.vx);
       this.activeParticles.push(p);
     }
 
     const smokeCount = Math.round(3 + clampedIntensity * 2);
     for (let i = 0; i < smokeCount; i++) {
-      if (this.particlePool.activeCount >= MAX_PARTICLES) {
+      if (this.particlePool.activeCount >= MAX_VFX_PARTICLES) {
         break;
       }
       const p = this.particlePool.acquire();
       const angle = Math.random() * Math.PI * 2;
       const speed = (35 + Math.random() * 75) * this.scaleRatio;
+      p.kind = 'smoke';
       p.vx = Math.cos(angle) * speed;
       p.vy = Math.sin(angle) * speed - 55 * this.scaleRatio;
-      p.maxLifeSec = 0.3 + Math.random() * 0.2;
+      p.angularVelocity = (Math.random() - 0.5) * 1.4;
+      p.maxLifeSec = 0.32 + Math.random() * 0.22;
       p.lifeSec = p.maxLifeSec;
       p.startScale = (0.7 + Math.random() * 0.5) * this.scaleRatio;
-      p.endScale = (1.6 + Math.random() * 0.7) * this.scaleRatio;
+      p.endScale = (1.65 + Math.random() * 0.7) * this.scaleRatio;
+      p.startAlpha = 0.85;
       p.gravityScale = -0.15;
 
+      p.sprite.texture = this.smokeTexture;
       p.sprite.x = screenX;
       p.sprite.y = screenY;
       p.sprite.tint = smokeColor;
-      p.sprite.alpha = 0.75;
+      p.sprite.alpha = 0.85;
       p.sprite.scaleX = p.startScale;
       p.sprite.scaleY = p.startScale;
       p.sprite.rotation = 0;
       this.activeParticles.push(p);
     }
+  }
+
+  private spawnDeathSmokePuff(
+    worldX: number,
+    worldY: number,
+    scaleMult: number,
+  ): void {
+    if (this.particlePool === null || this.smokeTexture === null) {
+      return;
+    }
+    const screenX = this.offsetX + worldX * this.scalePxPerMeter;
+    const screenY =
+      this.offsetY + (ARENA_HEIGHT_M - worldY) * this.scalePxPerMeter;
+
+    const count = Math.round(8 * scaleMult);
+    for (let i = 0; i < count; i++) {
+      if (this.particlePool.activeCount >= MAX_VFX_PARTICLES) {
+        break;
+      }
+      const p = this.particlePool.acquire();
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (28 + Math.random() * 88) * scaleMult * this.scaleRatio;
+      p.kind = 'smoke';
+      p.vx = Math.cos(angle) * speed;
+      p.vy = Math.sin(angle) * speed * 0.6 - 70 * this.scaleRatio;
+      p.angularVelocity = (Math.random() - 0.5) * 1.8;
+      p.maxLifeSec = 0.42 + Math.random() * 0.25;
+      p.lifeSec = p.maxLifeSec;
+      p.startScale = (0.9 + Math.random() * 0.55) * scaleMult * this.scaleRatio;
+      p.endScale = (2.1 + Math.random() * 0.8) * scaleMult * this.scaleRatio;
+      p.startAlpha = 0.85;
+      p.gravityScale = -0.15;
+
+      p.sprite.texture = this.smokeTexture;
+      p.sprite.x = screenX + (Math.random() - 0.5) * 16 * this.scaleRatio;
+      p.sprite.y = screenY + (Math.random() - 0.5) * 16 * this.scaleRatio;
+      p.sprite.tint = PALETTE.SMOKE_COLOR;
+      p.sprite.alpha = 0.85;
+      p.sprite.scaleX = p.startScale;
+      p.sprite.scaleY = p.startScale;
+      p.sprite.rotation = Math.random() * Math.PI * 2;
+      this.activeParticles.push(p);
+    }
+  }
+
+  private spawnArmorShards(
+    worldX: number,
+    worldY: number,
+    count: number,
+    intensity: number,
+  ): void {
+    if (this.particlePool === null || this.shardTexture === null) {
+      return;
+    }
+    const clamped = intensity < 0.5 ? 0.5 : intensity > 2.0 ? 2.0 : intensity;
+    const screenX = this.offsetX + worldX * this.scalePxPerMeter;
+    const screenY =
+      this.offsetY + (ARENA_HEIGHT_M - worldY) * this.scalePxPerMeter;
+
+    for (let i = 0; i < count; i++) {
+      if (this.particlePool.activeCount >= MAX_VFX_PARTICLES) {
+        break;
+      }
+      const p = this.particlePool.acquire();
+      const angle = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
+      const dirSign = i % 2 === 0 ? 1 : -1;
+      const speed = (120 + Math.random() * 200) * clamped * this.scaleRatio;
+      const color =
+        ARMOR_SHARD_COLORS[this.shardColorCursor % ARMOR_SHARD_COLORS.length];
+      this.shardColorCursor += 1;
+
+      p.kind = 'shard';
+      p.vx = Math.cos(angle) * speed * dirSign;
+      p.vy = Math.sin(angle) * speed - 60 * this.scaleRatio;
+      p.angularVelocity = (Math.random() > 0.5 ? 1 : -1) * (8 + Math.random() * 10);
+      p.maxLifeSec = 0.42 + Math.random() * 0.24;
+      p.lifeSec = p.maxLifeSec;
+      p.startScale = (0.75 + Math.random() * 0.45) * this.scaleRatio;
+      p.endScale = 0.35 * this.scaleRatio;
+      p.startAlpha = 1;
+      p.gravityScale = 1.25;
+
+      p.sprite.texture = this.shardTexture;
+      p.sprite.x = screenX;
+      p.sprite.y = screenY;
+      p.sprite.tint = color;
+      p.sprite.alpha = 1;
+      p.sprite.scaleX = p.startScale;
+      p.sprite.scaleY = p.startScale;
+      p.sprite.rotation = Math.random() * Math.PI * 2;
+      this.activeParticles.push(p);
+    }
+  }
+
+  private spawnDebrisBurst(
+    worldX: number,
+    worldY: number,
+    count: number,
+    intensity: number,
+    primaryTint: number,
+  ): void {
+    if (this.debrisPool === null) {
+      return;
+    }
+    const clamped = intensity < 0.5 ? 0.5 : intensity > 2.0 ? 2.0 : intensity;
+    const screenX = this.offsetX + worldX * this.scalePxPerMeter;
+    const screenY =
+      this.offsetY + (ARENA_HEIGHT_M - worldY) * this.scalePxPerMeter;
+
+    for (let i = 0; i < count; i++) {
+      if (this.debrisPool.activeCount >= MAX_DEBRIS_ITEMS) {
+        break;
+      }
+      const d = this.debrisPool.acquire();
+      const angle = -Math.PI * 0.1 - Math.random() * Math.PI * 0.8;
+      const speed = (130 + Math.random() * 210) * clamped * this.scaleRatio;
+      d.vx = Math.cos(angle) * speed;
+      d.vy = Math.sin(angle) * speed - 75 * this.scaleRatio;
+      d.angularVelocity =
+        (Math.random() > 0.5 ? 1 : -1) * (7 + Math.random() * 11);
+      d.maxLifeSec = 0.55 + Math.random() * 0.3;
+      d.lifeSec = d.maxLifeSec;
+      d.baseScale = (0.75 + Math.random() * 0.55) * this.scaleRatio;
+      d.gravityScale = 1.35;
+
+      d.sprite.visible = true;
+      d.sprite.alpha = 1;
+      d.sprite.position.set(screenX, screenY);
+      d.sprite.scale.set(d.baseScale);
+      d.sprite.rotation = Math.random() * Math.PI * 2;
+      d.sprite.tint =
+        i % 2 === 0
+          ? primaryTint
+          : ARMOR_SHARD_COLORS[(this.shardColorCursor + i) % ARMOR_SHARD_COLORS.length];
+      this.activeDebris.push(d);
+    }
+  }
+
+  private acquireRecycledDamagePopup(): PooledDamagePopup | null {
+    if (this.damagePopupPool === null) {
+      return null;
+    }
+    if (this.damagePopupPool.activeCount >= MAX_DAMAGE_POPUPS) {
+      const oldest = this.activeDamagePopups.shift();
+      if (oldest !== undefined) {
+        this.damagePopupPool.release(oldest);
+      }
+    }
+    return this.damagePopupPool.acquire();
+  }
+
+  private spawnDamagePopup(
+    worldX: number,
+    worldY: number,
+    amount: number,
+    isCrit: boolean,
+    isPlayerTarget: boolean,
+  ): void {
+    const popup = this.acquireRecycledDamagePopup();
+    if (popup === null) {
+      return;
+    }
+    const screenX =
+      this.offsetX +
+      worldX * this.scalePxPerMeter +
+      (Math.random() - 0.5) * 18 * this.scaleRatio;
+    const screenY =
+      this.offsetY +
+      (ARENA_HEIGHT_M - worldY) * this.scalePxPerMeter -
+      14 * this.scaleRatio;
+
+    if (isPlayerTarget) {
+      popup.text.style = this.popupPlayerHitStyle;
+      popup.text.text = `-${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC;
+      popup.popScale = 1.25;
+    } else if (isCrit) {
+      popup.text.style = this.popupCritStyle;
+      popup.text.text = `${STRINGS.CRIT_POPUP_PREFIX}${Math.round(amount)}!`;
+      popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
+      popup.popScale = 1.5;
+    } else {
+      popup.text.style = this.popupNormalStyle;
+      popup.text.text = `${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC;
+      popup.popScale = 1.2;
+    }
+
+    popup.vx = (Math.random() - 0.5) * 24 * this.scaleRatio;
+    popup.vy = (isCrit ? -68 : -54) * this.scaleRatio;
+    popup.lifeSec = popup.maxLifeSec;
+    popup.text.position.set(screenX, screenY);
+    popup.text.scale.set(popup.popScale * this.scaleRatio);
+    popup.text.alpha = 1;
+    popup.text.visible = true;
+    this.activeDamagePopups.push(popup);
+  }
+
+  private spawnHealPopup(worldX: number, worldY: number, amount: number): void {
+    const popup = this.acquireRecycledDamagePopup();
+    if (popup === null) {
+      return;
+    }
+    const screenX = this.offsetX + worldX * this.scalePxPerMeter;
+    const screenY =
+      this.offsetY +
+      (ARENA_HEIGHT_M - worldY) * this.scalePxPerMeter -
+      18 * this.scaleRatio;
+
+    popup.text.style = this.popupHealStyle;
+    popup.text.text = `+${Math.round(amount)}`;
+    popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
+    popup.popScale = 1.3;
+    popup.vx = 0;
+    popup.vy = -52 * this.scaleRatio;
+    popup.lifeSec = popup.maxLifeSec;
+    popup.text.position.set(screenX, screenY);
+    popup.text.scale.set(popup.popScale * this.scaleRatio);
+    popup.text.alpha = 1;
+    popup.text.visible = true;
+    this.activeDamagePopups.push(popup);
+  }
+
+  private spawnFrozenCorpse(snap: CorpseFreezeSnapshot): void {
+    if (this.frozenCorpsePool === null) {
+      return;
+    }
+    if (this.frozenCorpsePool.activeCount >= MAX_FROZEN_CORPSES) {
+      const oldest = this.activeFrozenCorpses.shift();
+      if (oldest !== undefined) {
+        this.frozenCorpsePool.release(oldest);
+      }
+    }
+
+    const corpse = this.frozenCorpsePool.acquire();
+    const archCfg =
+      snap.archetype !== null ? ENEMY_ARCHETYPES[snap.archetype] : null;
+    const primary = archCfg?.primaryColor ?? PALETTE.ENEMY_PRIMARY;
+    const accent = archCfg?.accentColor ?? PALETTE.ENEMY_ACCENT;
+    const s = snap.scale;
+
+    const torsoW = TORSO_WIDTH_M * s * PIXELS_PER_METER;
+    const torsoH = TORSO_HEIGHT_M * s * PIXELS_PER_METER;
+    const headD = HEAD_RADIUS_M * 2 * s * PIXELS_PER_METER;
+    const armW = ARM_WIDTH_M * s * PIXELS_PER_METER;
+    const armH = ARM_HEIGHT_M * s * PIXELS_PER_METER;
+    const legW = LEG_WIDTH_M * s * PIXELS_PER_METER;
+    const legH = LEG_HEIGHT_M * s * PIXELS_PER_METER;
+
+    corpse.torso.position.set(
+      snap.torsoX * PIXELS_PER_METER,
+      (ARENA_HEIGHT_M - snap.torsoY) * PIXELS_PER_METER,
+    );
+    corpse.torso.rotation = -snap.torsoAngle;
+    corpse.torso.width = torsoW;
+    corpse.torso.height = torsoH;
+    corpse.torso.tint = primary;
+
+    corpse.head.position.set(
+      snap.headX * PIXELS_PER_METER,
+      (ARENA_HEIGHT_M - snap.headY) * PIXELS_PER_METER,
+    );
+    corpse.head.rotation = -snap.headAngle;
+    corpse.head.width = headD;
+    corpse.head.height = headD;
+    corpse.head.tint = primary;
+
+    corpse.leftArm.position.set(
+      snap.leftArmX * PIXELS_PER_METER,
+      (ARENA_HEIGHT_M - snap.leftArmY) * PIXELS_PER_METER,
+    );
+    corpse.leftArm.rotation = -snap.leftArmAngle;
+    corpse.leftArm.width = armW;
+    corpse.leftArm.height = armH;
+    corpse.leftArm.tint = primary;
+
+    corpse.rightArm.position.set(
+      snap.rightArmX * PIXELS_PER_METER,
+      (ARENA_HEIGHT_M - snap.rightArmY) * PIXELS_PER_METER,
+    );
+    corpse.rightArm.rotation = -snap.rightArmAngle;
+    corpse.rightArm.width = armW;
+    corpse.rightArm.height = armH;
+    corpse.rightArm.tint = primary;
+
+    corpse.leftLeg.position.set(
+      snap.leftLegX * PIXELS_PER_METER,
+      (ARENA_HEIGHT_M - snap.leftLegY) * PIXELS_PER_METER,
+    );
+    corpse.leftLeg.rotation = -snap.leftLegAngle;
+    corpse.leftLeg.width = legW;
+    corpse.leftLeg.height = legH;
+    corpse.leftLeg.tint = accent;
+
+    corpse.rightLeg.position.set(
+      snap.rightLegX * PIXELS_PER_METER,
+      (ARENA_HEIGHT_M - snap.rightLegY) * PIXELS_PER_METER,
+    );
+    corpse.rightLeg.rotation = -snap.rightLegAngle;
+    corpse.rightLeg.width = legW;
+    corpse.rightLeg.height = legH;
+    corpse.rightLeg.tint = accent;
+
+    corpse.maxLifeSec = CORPSE_FADE_DURATION_SEC;
+    corpse.lifeSec = CORPSE_FADE_DURATION_SEC;
+    corpse.container.alpha = CORPSE_FADE_ALPHA_START;
+    corpse.container.visible = true;
+    this.activeFrozenCorpses.push(corpse);
+  }
+
+  private emitWave10StressVfx(physics: PhysicsWorld, dtSec: number): void {
+    this.stressVfxTimerSec += dtSec;
+    if (this.stressVfxTimerSec < STRESS_VFX_INTERVAL_SEC) {
+      return;
+    }
+    this.stressVfxTimerSec = 0;
+
+    if (
+      this.particlePool === null ||
+      this.particlePool.activeCount >= MAX_VFX_PARTICLES - 24
+    ) {
+      return;
+    }
+
+    const total = physics.allFighters.length;
+    if (total <= 1) {
+      return;
+    }
+
+    let target: RagdollFighter | null = null;
+    for (let attempt = 0; attempt < total; attempt++) {
+      const idx = (this.stressEnemyCursor + attempt) % total;
+      const candidate = physics.allFighters[idx];
+      if (!candidate.isPlayer && !candidate.dead && !candidate.destroyed) {
+        target = candidate;
+        this.stressEnemyCursor = (idx + 1) % total;
+        break;
+      }
+    }
+
+    if (target === null) {
+      return;
+    }
+
+    const pos = target.bodies.torso.getPosition();
+    this.spawnBurstVfx(
+      pos.x,
+      pos.y,
+      0.85,
+      PALETTE.SPARK_COLOR,
+      PALETTE.SMOKE_COLOR,
+      false,
+    );
+    this.spawnArmorShards(pos.x, pos.y, 3, 0.85);
+    this.spawnDamagePopup(
+      pos.x,
+      pos.y + 0.6,
+      18,
+      this.stressEnemyCursor % 3 === 0,
+      false,
+    );
   }
 
   private updateShakeAndParticles(dtSec: number): void {
@@ -1828,7 +2844,7 @@ export class ArenaScene {
     while (i < this.activeParticles.length) {
       const p = this.activeParticles[i];
       p.lifeSec -= dtSec;
-      if (p.lifeSec <= 0) {
+      if (p.lifeSec <= 0 || this.isOffScreen(p.sprite.x, p.sprite.y)) {
         const lastIdx = this.activeParticles.length - 1;
         if (i !== lastIdx) {
           this.activeParticles[i] = this.activeParticles[lastIdx];
@@ -1844,17 +2860,109 @@ export class ArenaScene {
 
       const t = 1 - p.lifeSec / p.maxLifeSec;
       const scale = p.startScale + (p.endScale - p.startScale) * t;
-      if (p.gravityScale > 0) {
-        p.sprite.scaleX = scale * 1.5;
-        p.sprite.scaleY = scale * 0.55;
+      if (p.kind === 'spark') {
+        p.sprite.scaleX = scale * 1.35;
+        p.sprite.scaleY = scale * 0.75;
         p.sprite.rotation = Math.atan2(p.vy, p.vx);
-        p.sprite.alpha = 1 - t;
+        p.sprite.alpha = p.startAlpha * (1 - t);
+      } else if (p.kind === 'shard') {
+        p.sprite.scaleX = scale;
+        p.sprite.scaleY = scale;
+        p.sprite.rotation += p.angularVelocity * dtSec;
+        p.sprite.alpha = t < 0.7 ? 1 : (1 - t) / 0.3;
       } else {
         p.sprite.scaleX = scale;
         p.sprite.scaleY = scale;
-        p.sprite.alpha = 0.75 * (1 - t);
+        p.sprite.rotation += p.angularVelocity * dtSec;
+        p.sprite.alpha = p.startAlpha * (1 - t);
       }
 
+      i += 1;
+    }
+  }
+
+  private updateDebris(dtSec: number): void {
+    if (this.debrisPool === null || this.activeDebris.length === 0) {
+      return;
+    }
+
+    const gravityPx = 420 * this.scaleRatio;
+    let i = 0;
+    while (i < this.activeDebris.length) {
+      const d = this.activeDebris[i];
+      d.lifeSec -= dtSec;
+      if (d.lifeSec <= 0 || this.isOffScreen(d.sprite.x, d.sprite.y)) {
+        const lastIdx = this.activeDebris.length - 1;
+        if (i !== lastIdx) {
+          this.activeDebris[i] = this.activeDebris[lastIdx];
+        }
+        this.activeDebris.pop();
+        this.debrisPool.release(d);
+        continue;
+      }
+
+      d.vy += gravityPx * d.gravityScale * dtSec;
+      d.sprite.x += d.vx * dtSec;
+      d.sprite.y += d.vy * dtSec;
+      d.sprite.rotation += d.angularVelocity * dtSec;
+
+      const t = 1 - d.lifeSec / d.maxLifeSec;
+      d.sprite.alpha = t < 0.65 ? 1 : (1 - t) / 0.35;
+      i += 1;
+    }
+  }
+
+  private updateDamagePopups(dtSec: number): void {
+    if (this.damagePopupPool === null || this.activeDamagePopups.length === 0) {
+      return;
+    }
+
+    let i = 0;
+    while (i < this.activeDamagePopups.length) {
+      const popup = this.activeDamagePopups[i];
+      popup.lifeSec -= dtSec;
+      if (popup.lifeSec <= 0 || this.isOffScreen(popup.text.x, popup.text.y)) {
+        this.activeDamagePopups.splice(i, 1);
+        this.damagePopupPool.release(popup);
+        continue;
+      }
+
+      popup.text.x += popup.vx * dtSec;
+      popup.text.y += popup.vy * dtSec;
+      popup.vy *= Math.exp(-3.2 * dtSec);
+
+      const t = 1 - popup.lifeSec / popup.maxLifeSec;
+      const scaleT = t < 0.2 ? t / 0.2 : 1;
+      const currentScale =
+        (popup.popScale + (1 - popup.popScale) * scaleT) * this.scaleRatio;
+      popup.text.scale.set(currentScale);
+      popup.text.alpha = t < 0.55 ? 1 : (1 - t) / 0.45;
+      i += 1;
+    }
+  }
+
+  private updateFrozenCorpses(dtSec: number): void {
+    if (
+      this.frozenCorpsePool === null ||
+      this.activeFrozenCorpses.length === 0
+    ) {
+      return;
+    }
+
+    let i = 0;
+    while (i < this.activeFrozenCorpses.length) {
+      const c = this.activeFrozenCorpses[i];
+      c.lifeSec -= dtSec;
+      const screenX = this.offsetX + c.torso.x * this.scaleRatio;
+      const screenY = this.offsetY + c.torso.y * this.scaleRatio;
+      if (c.lifeSec <= 0 || this.isOffScreen(screenX, screenY)) {
+        this.activeFrozenCorpses.splice(i, 1);
+        this.frozenCorpsePool.release(c);
+        continue;
+      }
+
+      const ratio = clamp(c.lifeSec / c.maxLifeSec, 0, 1);
+      c.container.alpha = CORPSE_FADE_ALPHA_START * ratio;
       i += 1;
     }
   }
@@ -1944,6 +3052,17 @@ export class ArenaScene {
       }
     }
 
+    if (this.audioPromptText !== undefined) {
+      this.audioPromptText.visible = !(
+        this.audioController?.isUnlocked ?? this.audioUnlocked
+      );
+    }
+
+    const muted = this.audioController?.isMuted ?? false;
+    if (muted !== this.lastDisplayedMuted) {
+      this.updateMuteButtonLabel(muted);
+    }
+
     if (nowMs - this.lastHudUpdateMs < HUD_UPDATE_INTERVAL_MS) {
       return;
     }
@@ -1962,7 +3081,9 @@ export class ArenaScene {
         : this.isCombatMode
           ? STRINGS.CONTROLS_HINT_COMBAT_DESKTOP
           : STRINGS.CONTROLS_HINT_DESKTOP;
+      this.layoutMuteButton(16, 12);
       this.layoutCombatHud(16, 12);
+      this.fitLeftHudTextsToMuteBoundary(16);
       this.layoutBottomHudTexts();
     }
 
@@ -1977,6 +3098,7 @@ export class ArenaScene {
           ? STRINGS.HUD_STRESS_MODE
           : STRINGS.HUD_WAVE;
         this.statusText.text = `${modeLabel}  |  ${STRINGS.HUD_DUMMIES_KNOCKED}: ${knockTotal}`;
+        this.fitLeftHudTextsToMuteBoundary(16);
       }
       return;
     }
@@ -1994,18 +3116,25 @@ export class ArenaScene {
       return;
     }
 
+    const isStressWave10 = Boolean(
+      this.isWave10Stress || combatState.isWave10Stress,
+    );
     if (
       combatState.wave !== this.lastDisplayedWave ||
       combatState.enemiesRemaining !== this.lastDisplayedEnemiesLeft
     ) {
       this.lastDisplayedWave = combatState.wave;
       this.lastDisplayedEnemiesLeft = combatState.enemiesRemaining;
-      this.waveStatusText.text = `${STRINGS.HUD_WAVE_PREFIX}${combatState.wave} / ${combatState.totalWaves}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`;
+      this.waveStatusText.text = isStressWave10
+        ? `${STRINGS.HUD_STRESS_WAVE10_MODE}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`
+        : `${STRINGS.HUD_WAVE_PREFIX}${combatState.wave} / ${combatState.totalWaves}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`;
+      this.fitLeftHudTextsToMuteBoundary(16);
     }
 
     if (combatState.activeWeaponId !== this.lastDisplayedHudWeapon) {
       this.lastDisplayedHudWeapon = combatState.activeWeaponId;
       this.weaponLabelText.text = `${STRINGS.HUD_WEAPON_LABEL} ${getWeaponDisplayName(combatState.activeWeaponId)}`;
+      this.fitLeftHudTextsToMuteBoundary(16);
       for (let i = 0; i < this.weaponPills.length; i++) {
         const pill = this.weaponPills[i];
         const isActive = pill.weaponId === combatState.activeWeaponId;
@@ -2045,6 +3174,7 @@ export class ArenaScene {
       window.visualViewport?.removeEventListener('resize', this.handleResize);
       window.removeEventListener('pointerdown', this.handleFirstGesture);
       window.removeEventListener('keydown', this.handleFirstGesture);
+      window.removeEventListener('keydown', this.handleMuteKeyDown);
     }
 
     for (let i = this.fighterVisuals.length - 1; i >= 0; i--) {
@@ -2053,8 +3183,32 @@ export class ArenaScene {
 
     this.activeParticles.length = 0;
     this.particlePool?.releaseAll();
-    this.particleTexture?.destroy(true);
-    this.particleTexture = null;
+
+    this.activeDebris.length = 0;
+    this.debrisPool?.releaseAll();
+
+    this.activeDamagePopups.length = 0;
+    this.damagePopupPool?.releaseAll();
+
+    this.activeFrozenCorpses.length = 0;
+    this.frozenCorpsePool?.releaseAll();
+
+    this.sparkTexture?.destroy(false);
+    this.sparkTexture = null;
+    this.smokeTexture?.destroy(false);
+    this.smokeTexture = null;
+    this.shardTexture?.destroy(false);
+    this.shardTexture = null;
+    this.vfxAtlasTexture?.destroy(true);
+    this.vfxAtlasTexture = null;
+
+    this.debrisTexture?.destroy(true);
+    this.debrisTexture = null;
+
+    this.corpseBoxTexture?.destroy(true);
+    this.corpseBoxTexture = null;
+    this.corpseCircleTexture?.destroy(true);
+    this.corpseCircleTexture = null;
 
     if (this.initialized) {
       this.app.destroy(true, { children: true });

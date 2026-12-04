@@ -1,0 +1,325 @@
+import { Howl, Howler, type HowlOptions } from 'howler';
+
+export type SfxId = 'swing' | 'hit' | 'death' | 'pickup' | 'ui_click';
+
+export interface AudioPlayOptions {
+  rate?: number;
+  volumeScale?: number;
+}
+
+export interface AudioController {
+  readonly isMuted: boolean;
+  readonly isUnlocked: boolean;
+  readonly isIOS: boolean;
+  unlock(): void;
+  playSfx(id: SfxId, options?: AudioPlayOptions): void;
+  startBgm(): void;
+  stopBgm(): void;
+  setMuted(muted: boolean): void;
+  toggleMute(): boolean;
+  getSfxVolume(): number;
+  setSfxVolume(volume: number): void;
+  getBgmVolume(): number;
+  setBgmVolume(volume: number): void;
+  destroy(): void;
+}
+
+export interface HowlInstance {
+  play(spriteOrId?: string | number): number;
+  stop(id?: number): unknown;
+  volume(volume: number): unknown;
+  volume(volume: number, id: number): unknown;
+  rate(rate: number, id?: number): unknown;
+  playing(id?: number): boolean;
+  unload(): unknown;
+}
+
+export type HowlFactory = (options: HowlOptions) => HowlInstance;
+
+export interface NavigatorLike {
+  readonly userAgent?: string;
+  readonly platform?: string;
+  readonly maxTouchPoints?: number;
+}
+
+export interface HowlerContextLike {
+  readonly state?: string;
+  resume(): Promise<void> | void;
+}
+
+export interface HowlerGlobalLike {
+  ctx?: HowlerContextLike | null;
+  mute(muted: boolean): unknown;
+}
+
+export interface AudioManagerOptions {
+  createHowl?: HowlFactory;
+  howler?: HowlerGlobalLike;
+  isIOS?: boolean;
+  navigator?: NavigatorLike;
+  initialMuted?: boolean;
+  sfxVolume?: number;
+  bgmVolume?: number;
+}
+
+const DEFAULT_SFX_VOLUME = 0.75;
+const DEFAULT_BGM_VOLUME = 0.35;
+const MIN_PLAYBACK_RATE = 0.5;
+const MAX_PLAYBACK_RATE = 4.0;
+
+const SFX_IDS: readonly SfxId[] = ['swing', 'hit', 'death', 'pickup', 'ui_click'];
+
+const SFX_PATHS: Readonly<Record<SfxId, string>> = {
+  swing: './assets/audio/swing.wav',
+  hit: './assets/audio/hit.wav',
+  death: './assets/audio/death.wav',
+  pickup: './assets/audio/pickup.wav',
+  ui_click: './assets/audio/ui_click.wav',
+};
+
+const BGM_PATH = './assets/audio/bgm.wav';
+
+function clampUnitVolume(volume: number, fallback: number): number {
+  if (Number.isNaN(volume)) {
+    return fallback;
+  }
+  if (volume <= 0) {
+    return 0;
+  }
+  if (volume >= 1) {
+    return 1;
+  }
+  return volume;
+}
+
+function clampRate(rate: number): number {
+  if (!Number.isFinite(rate)) {
+    return 1;
+  }
+  if (rate <= MIN_PLAYBACK_RATE) {
+    return MIN_PLAYBACK_RATE;
+  }
+  if (rate >= MAX_PLAYBACK_RATE) {
+    return MAX_PLAYBACK_RATE;
+  }
+  return rate;
+}
+
+export function isIOSDevice(nav?: NavigatorLike): boolean {
+  const target = nav ?? (typeof navigator !== 'undefined' ? navigator : undefined);
+  if (!target) {
+    return false;
+  }
+  const userAgent = target.userAgent ?? '';
+  const platform = target.platform ?? '';
+  const maxTouchPoints = target.maxTouchPoints ?? 0;
+  return (
+    /iPad|iPhone|iPod/.test(userAgent) ||
+    (platform === 'MacIntel' && maxTouchPoints > 1)
+  );
+}
+
+export class AudioManager implements AudioController {
+  readonly isIOS: boolean;
+
+  private readonly howler: HowlerGlobalLike;
+  private readonly sfxMap: Record<SfxId, HowlInstance | null> = {
+    swing: null,
+    hit: null,
+    death: null,
+    pickup: null,
+    ui_click: null,
+  };
+  private bgm: HowlInstance | null = null;
+  private sfxVolume: number;
+  private bgmVolume: number;
+  private _isMuted: boolean;
+  private _isUnlocked = false;
+  private destroyed = false;
+
+  constructor(options?: AudioManagerOptions) {
+    this.isIOS = options?.isIOS ?? isIOSDevice(options?.navigator);
+    this.howler = options?.howler ?? Howler;
+    this._isMuted = Boolean(options?.initialMuted ?? false);
+    this.sfxVolume =
+      options?.sfxVolume !== undefined
+        ? clampUnitVolume(options.sfxVolume, DEFAULT_SFX_VOLUME)
+        : DEFAULT_SFX_VOLUME;
+    this.bgmVolume =
+      options?.bgmVolume !== undefined
+        ? clampUnitVolume(options.bgmVolume, DEFAULT_BGM_VOLUME)
+        : DEFAULT_BGM_VOLUME;
+
+    const howlFactory: HowlFactory | null =
+      options?.createHowl ??
+      (typeof window !== 'undefined'
+        ? (howlOptions: HowlOptions): HowlInstance => new Howl(howlOptions)
+        : null);
+
+    if (howlFactory !== null) {
+      for (const id of SFX_IDS) {
+        this.sfxMap[id] = howlFactory({
+          src: [SFX_PATHS[id]],
+          volume: this.sfxVolume,
+          html5: this.isIOS,
+        });
+      }
+
+      this.bgm = howlFactory({
+        src: [BGM_PATH],
+        loop: true,
+        volume: this.bgmVolume,
+        html5: this.isIOS,
+      });
+    }
+
+    if (this._isMuted) {
+      this.applyGlobalMute(true);
+    }
+  }
+
+  get isMuted(): boolean {
+    return this._isMuted;
+  }
+
+  get isUnlocked(): boolean {
+    return this._isUnlocked;
+  }
+
+  unlock(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this._isUnlocked = true;
+
+    const ctx = this.howler.ctx;
+    if (ctx && ctx.state === 'suspended') {
+      void Promise.resolve(ctx.resume()).catch(() => {
+        // Safe no-op when browser autoplay policy defers WebAudio resume
+      });
+    }
+
+    if (!this._isMuted && this.bgm !== null && !this.bgm.playing()) {
+      this.startBgm();
+    }
+  }
+
+  playSfx(id: SfxId, options?: AudioPlayOptions): void {
+    if (this.destroyed || this._isMuted) {
+      return;
+    }
+
+    const howl = this.sfxMap[id];
+    if (howl === null) {
+      return;
+    }
+
+    const volumeScale =
+      options?.volumeScale !== undefined && Number.isFinite(options.volumeScale)
+        ? Math.max(0, options.volumeScale)
+        : 1;
+    const effectiveVolume = clampUnitVolume(this.sfxVolume * volumeScale, this.sfxVolume);
+
+    const soundId = howl.play();
+    howl.volume(effectiveVolume, soundId);
+
+    if (options?.rate !== undefined && Number.isFinite(options.rate)) {
+      howl.rate(clampRate(options.rate), soundId);
+    }
+  }
+
+  startBgm(): void {
+    if (this.destroyed || this._isMuted || this.bgm === null) {
+      return;
+    }
+
+    if (!this.bgm.playing()) {
+      this.bgm.volume(this.bgmVolume);
+      this.bgm.play();
+    }
+  }
+
+  stopBgm(): void {
+    if (this.destroyed || this.bgm === null) {
+      return;
+    }
+
+    this.bgm.stop();
+  }
+
+  setMuted(muted: boolean): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this._isMuted = Boolean(muted);
+    this.applyGlobalMute(this._isMuted);
+
+    if (!this._isMuted && this._isUnlocked && this.bgm !== null && !this.bgm.playing()) {
+      this.startBgm();
+    }
+  }
+
+  toggleMute(): boolean {
+    this.setMuted(!this._isMuted);
+    return this._isMuted;
+  }
+
+  getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
+  setSfxVolume(volume: number): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.sfxVolume = clampUnitVolume(volume, this.sfxVolume);
+    for (const id of SFX_IDS) {
+      this.sfxMap[id]?.volume(this.sfxVolume);
+    }
+  }
+
+  getBgmVolume(): number {
+    return this.bgmVolume;
+  }
+
+  setBgmVolume(volume: number): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.bgmVolume = clampUnitVolume(volume, this.bgmVolume);
+    this.bgm?.volume(this.bgmVolume);
+  }
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.destroyed = true;
+
+    if (this.bgm !== null) {
+      this.bgm.stop();
+      this.bgm.unload();
+      this.bgm = null;
+    }
+
+    for (const id of SFX_IDS) {
+      const howl = this.sfxMap[id];
+      if (howl !== null) {
+        howl.stop();
+        howl.unload();
+        this.sfxMap[id] = null;
+      }
+    }
+  }
+
+  private applyGlobalMute(muted: boolean): void {
+    if (typeof this.howler.mute === 'function') {
+      this.howler.mute(muted);
+    }
+  }
+}

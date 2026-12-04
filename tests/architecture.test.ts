@@ -1,5 +1,37 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
+
+interface NodeFsBuiltin {
+  existsSync(filePath: string): boolean;
+  statSync(filePath: string): { readonly size: number };
+  readdirSync(dirPath: string): string[];
+}
+
+interface NodePathBuiltin {
+  resolve(...segments: string[]): string;
+  join(...segments: string[]): string;
+}
+
+interface NodeProcessLike {
+  cwd(): string;
+  getBuiltinModule?(id: string): unknown;
+}
+
+function getNodeProcess(): NodeProcessLike {
+  const proc = (globalThis as { process?: NodeProcessLike }).process;
+  if (proc === undefined || typeof proc.cwd !== 'function') {
+    throw new Error('Node process API is unavailable in test environment.');
+  }
+  return proc;
+}
+
+function getBuiltinModule<T>(id: string): T {
+  const proc = getNodeProcess();
+  if (typeof proc.getBuiltinModule !== 'function') {
+    throw new Error(`process.getBuiltinModule is unavailable for "${id}".`);
+  }
+  return proc.getBuiltinModule(id) as T;
+}
 import {
   ARENA_HEIGHT_M,
   ARENA_PLATFORMS,
@@ -29,7 +61,7 @@ const configFiles = import.meta.glob<string>('/src/config/**/*.ts', {
 });
 
 const rootConfigFiles = import.meta.glob<string>(
-  ['/tsconfig.json', '/workers/tsconfig.json', '/vite.config.ts', '/Context.md'],
+  ['/tsconfig.json', '/workers/tsconfig.json', '/vite.config.ts', '/Context.md', '/CREDITS.md'],
   {
     query: '?raw',
     import: 'default',
@@ -37,10 +69,17 @@ const rootConfigFiles = import.meta.glob<string>(
   },
 );
 
+const sceneFiles = import.meta.glob<string>('/src/scenes/**/*.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
 const PROHIBITED_IMPORT_PATTERNS: readonly { label: string; regex: RegExp }[] = [
   { label: 'pixi.js', regex: /\bpixi\.js\b/i },
   { label: 'pixi-filters', regex: /\bpixi-filters\b/i },
   { label: 'howler', regex: /\bhowler\b/i },
+  { label: 'AudioManager', regex: /\bAudioManager\b/ },
   { label: 'CrazyGames', regex: /\bCrazyGames\b/ },
   { label: 'matter-js', regex: /\bmatter-js\b/i },
 ];
@@ -223,7 +262,7 @@ describe('Architecture & Decoupling Guardrails', () => {
     expect(Object.keys(configFiles).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('enforces zero pixi.js, pixi-filters, howler, CrazyGames, or matter-js references in src/core/, src/gameplay/, and src/config/', () => {
+  it('enforces zero pixi.js, pixi-filters, howler, AudioManager, CrazyGames, or matter-js references in src/core/, src/gameplay/, and src/config/', () => {
     const allModules = { ...coreFiles, ...gameplayFiles, ...configFiles };
     for (const [filePath, source] of Object.entries(allModules)) {
       for (const { label, regex } of PROHIBITED_IMPORT_PATTERNS) {
@@ -306,6 +345,12 @@ describe('Architecture & Decoupling Guardrails', () => {
     expect(STRINGS.OVERLAY_VICTORY_TITLE).toBe('VICTORY!');
     expect(STRINGS.OVERLAY_GAME_OVER_TITLE).toBe('GAME OVER');
 
+    // Verify Week 4 audio HUD, stress preset & crit popup strings exist
+    expect(STRINGS.HUD_MUTE_ON).toBe('Audio: OFF [M]');
+    expect(STRINGS.HUD_MUTE_OFF).toBe('Audio: ON [M]');
+    expect(STRINGS.HUD_STRESS_WAVE10_MODE).toBe('Wave 10 Stress (8 Enemies + Boss)');
+    expect(STRINGS.CRIT_POPUP_PREFIX).toBe('CRIT ');
+
     // Ensure zero STRINGS references and zero hardcoded UI copy literals in src/core/ and src/gameplay/
     const decoupledModules = { ...coreFiles, ...gameplayFiles };
     for (const [filePath, source] of Object.entries(decoupledModules)) {
@@ -331,11 +376,11 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('tracks Context.md §0 at WEEK 4 after Week 3 GO (not WEEK 5 yet)', () => {
+  it('tracks Context.md §0 at WEEK 5 after Week 4 GO (not WEEK 6 yet)', () => {
     const contextMd = rootConfigFiles['/Context.md'];
     expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 4\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 5\b/);
+    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 5\b/);
+    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 6\b/);
   });
 
   it('enforces Week 2 LOD cap (MAX_ACTIVE_RAGDOLLS === 10) and dual static platforms (ARENA_PLATFORMS.length === 2)', () => {
@@ -352,5 +397,49 @@ describe('Architecture & Decoupling Guardrails', () => {
       expect(platform.centerY - platform.height * 0.5).toBeGreaterThan(1.0);
       expect(platform.centerY + platform.height * 0.5).toBeLessThan(ARENA_HEIGHT_M - 1.0);
     }
+  });
+
+  it('documents all 5 SFX + 1 BGM in CREDITS.md as Original/Owned and keeps public/assets/audio/*.wav <= 2.00 MB', () => {
+    const creditsMd = rootConfigFiles['/CREDITS.md'];
+    expect(creditsMd).toBeDefined();
+    expect(creditsMd).toMatch(/Original\s*\/\s*Owned/i);
+
+    const expectedAudioFiles = [
+      'swing.wav',
+      'hit.wav',
+      'death.wav',
+      'pickup.wav',
+      'ui_click.wav',
+      'bgm.wav',
+    ] as const;
+
+    const fs = getBuiltinModule<NodeFsBuiltin>('node:fs');
+    const path = getBuiltinModule<NodePathBuiltin>('node:path');
+    const proc = getNodeProcess();
+
+    const audioDir = path.resolve(proc.cwd(), 'public', 'assets', 'audio');
+    expect(fs.existsSync(audioDir)).toBe(true);
+
+    let totalBytes = 0;
+    for (const fileName of expectedAudioFiles) {
+      expect(creditsMd).toContain(fileName);
+      const fullPath = path.join(audioDir, fileName);
+      expect(fs.existsSync(fullPath), `Missing audio asset: ${fullPath}`).toBe(true);
+      const stats = fs.statSync(fullPath);
+      expect(stats.size).toBeGreaterThan(0);
+      totalBytes += stats.size;
+    }
+
+    const wavFiles = fs
+      .readdirSync(audioDir)
+      .filter((name: string) => name.toLowerCase().endsWith('.wav'));
+    expect(wavFiles.length).toBeGreaterThanOrEqual(expectedAudioFiles.length);
+    expect(totalBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+  });
+
+  it('isolates howler inside src/audio/AudioManager.ts with zero direct howler imports in src/scenes/ArenaScene.ts', () => {
+    const arenaSceneSource = sceneFiles['/src/scenes/ArenaScene.ts'];
+    expect(arenaSceneSource).toBeDefined();
+    expect(arenaSceneSource).not.toMatch(/\bhowler\b/i);
   });
 });

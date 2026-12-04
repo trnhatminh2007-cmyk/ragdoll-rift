@@ -34,4 +34,10 @@ export const STRINGS = {
   OVERLAY_RESTART_BUTTON: 'Restart',
   CONTROLS_HINT_COMBAT_DESKTOP:
     'WASD / Arrows: Move & Jump  |  Mouse: Aim & Swing  |  1-3: Weapons  |  R: Restart',
+
+  // Week 4: Audio HUD, Wave 10 Stress & Crit Popups (EN-only ASCII)
+  HUD_MUTE_ON: 'Audio: OFF [M]',
+  HUD_MUTE_OFF: 'Audio: ON [M]',
+  HUD_STRESS_WAVE10_MODE: 'Wave 10 Stress (8 Enemies + Boss)',
+  CRIT_POPUP_PREFIX: 'CRIT ',
 } as const;
