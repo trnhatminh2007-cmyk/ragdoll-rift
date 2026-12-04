@@ -8,8 +8,8 @@
 ---
 
 ## 0. ACTIVE PROJECT STATE (CHECK BEFORE EVERY TASK)
-- **Current Phase:** `WEEK 2 — Polish Feel & Gate Report` *(Updated after Week 1 close-out)*
-- **Next Gate:** `Week 2 Gate` (`Planck.js` ragdoll stability, `dist/` bundle `≤ 3.00 MB`, Dev FPS `≥ 58 FPS`).
+- **Current Phase:** `WEEK 3 — Enemies & Waves (Phase 2: Combat & Juice)` *(Updated after Week 2 GO sign-off)*
+- **Next Gate:** `Playtest 1 Gate (Week 7)` (6–8 blind testers, `≥ 50%` "Yes" replay, Wave 1–2 dropout `< 45%`, First Input Latency `≤ 5s`).
 - **Scope Lock:** **STRICTLY LOCKED**. Do NOT add unscheduled features, extra languages, online servers, or >16 cards. Log any new ideas in `BACKLOG.md`.
 
 ---

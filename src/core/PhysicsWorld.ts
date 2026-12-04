@@ -3,7 +3,9 @@ import {
   AIM_SMOOTHING_RATE,
   ARENA_CEILING_Y_M,
   ARENA_FLOOR_Y_M,
+  ARENA_HEIGHT_M,
   ARENA_LEFT_WALL_X_M,
+  ARENA_PLATFORMS,
   ARENA_RIGHT_WALL_X_M,
   ARENA_WIDTH_M,
   ARM_MASS_KG,
@@ -14,17 +16,23 @@ import {
   CHEAT_STIFFNESS_TORQUE_MULT,
   COLLISION_CATEGORY,
   COLLISION_MASK,
+  DEFAULT_DUMMY_COUNT,
   DUMMY_SPAWN_XS_M,
   DUMMY_SPAWN_Y_M,
   GRAVITY_Y,
+  GROUND_CONTACT_MIN_NORMAL_Y,
   HIP_LIMIT_RAD,
   HIT_COOLDOWN_SEC,
   HIT_STOP_DURATION_MS,
   JUMP_COOLDOWN_SEC,
   LEFT_ARM_MOTOR_TORQUE,
+  LEG_HEIGHT_M,
+  MAX_ACTIVE_RAGDOLLS,
+  MAX_BODY_SPEED_MPS,
   MAX_IMPACT_EVENTS_PER_STEP,
   MIN_WEAPON_IMPACT_SPEED,
   NECK_MOTOR_TORQUE,
+  OUTER_WALL_EXTENT_M,
   PLAYER_JUMP_IMPULSE,
   PLAYER_MOVE_IMPULSE,
   PLAYER_MOVE_SPEED_MPS,
@@ -32,7 +40,7 @@ import {
   PLAYER_SPAWN_Y_M,
   RIGHT_ARM_AIM_TORQUE,
   RIGHT_ARM_IDLE_TORQUE,
-  WALL_THICKNESS_M,
+  STRESS_DUMMY_SPAWNS,
   WEAPON_KNOCKBACK_IMPULSE,
   WEAPON_MAX_MOTOR_SPEED,
   WEAPON_PD_KD,
@@ -61,12 +69,21 @@ export interface PhysicsStepOutput {
   impacts: readonly ImpactEvent[];
 }
 
+export interface PhysicsWorldOptions {
+  dummyCount?: number;
+  continuousCollision?: boolean;
+}
+
 interface PendingImpact {
   weaponBody: planck.Body | null;
   targetBody: planck.Body | null;
   targetFighterId: number;
   worldX: number;
   worldY: number;
+}
+
+interface PlanckBodySweep {
+  m_sweep?: { a: number; a0: number };
 }
 
 function normalizeAngle(angleRad: number): number {
@@ -80,8 +97,14 @@ function clamp(value: number, min: number, max: number): number {
 export class PhysicsWorld {
   readonly world: planck.World;
   readonly player: RagdollFighter;
-  readonly dummies: readonly RagdollFighter[];
-  readonly allFighters: readonly RagdollFighter[];
+  readonly maxActiveRagdolls = MAX_ACTIVE_RAGDOLLS;
+  readonly isStressMode: boolean;
+
+  private readonly _dummies: RagdollFighter[] = [];
+  private readonly _fighters: RagdollFighter[] = [];
+  readonly dummies: readonly RagdollFighter[] = this._dummies;
+  readonly allFighters: readonly RagdollFighter[] = this._fighters;
+  private nextFighterId = 2;
 
   private readonly _input: InputState = createEmptyInputState();
   private readonly _scratchVecA = new planck.Vec2(0, 0);
@@ -168,7 +191,9 @@ export class PhysicsWorld {
     this._pendingImpactCount += 1;
   };
 
-  constructor() {
+  constructor(options: PhysicsWorldOptions = {}) {
+    this.isStressMode = options.continuousCollision === true;
+
     this.world = new planck.World({
       gravity: new planck.Vec2(0, GRAVITY_Y),
     });
@@ -206,63 +231,89 @@ export class PhysicsWorld {
       spawnY: PLAYER_SPAWN_Y_M,
       withWeapon: true,
     });
+    this._fighters.push(this.player);
 
-    const dummyList: RagdollFighter[] = [];
-    for (let i = 0; i < DUMMY_SPAWN_XS_M.length; i++) {
-      dummyList.push(
-        createRagdoll(this.world, {
-          fighterId: i + 2,
-          isPlayer: false,
-          spawnX: DUMMY_SPAWN_XS_M[i],
-          spawnY: DUMMY_SPAWN_Y_M,
-          withWeapon: false,
-        }),
-      );
+    const rawDummyCount = options.dummyCount ?? DEFAULT_DUMMY_COUNT;
+    const finiteDummyCount = Number.isFinite(rawDummyCount)
+      ? Math.trunc(rawDummyCount)
+      : DEFAULT_DUMMY_COUNT;
+    const requestedDummies = clamp(finiteDummyCount, 0, MAX_ACTIVE_RAGDOLLS - 1);
+
+    const useStressSpawns = requestedDummies > DUMMY_SPAWN_XS_M.length;
+    for (let i = 0; i < requestedDummies; i++) {
+      const spawnX = useStressSpawns
+        ? STRESS_DUMMY_SPAWNS[i].x
+        : DUMMY_SPAWN_XS_M[i];
+      const spawnY = useStressSpawns
+        ? STRESS_DUMMY_SPAWNS[i].y
+        : DUMMY_SPAWN_Y_M;
+      this.spawnDummy(spawnX, spawnY);
     }
-    this.dummies = dummyList;
-    this.allFighters = [this.player, dummyList[0], dummyList[1], dummyList[2]];
 
     this.world.on('begin-contact', this.handleBeginContact);
   }
 
-  private createArenaBounds(): void {
-    const halfWall = WALL_THICKNESS_M * 0.5;
-    const halfArenaW = ARENA_WIDTH_M * 0.5;
-    const interiorHalfH = (ARENA_CEILING_Y_M - ARENA_FLOOR_Y_M) * 0.5;
-    const interiorCenterY = (ARENA_CEILING_Y_M + ARENA_FLOOR_Y_M) * 0.5;
+  spawnDummy(spawnX: number, spawnY: number): RagdollFighter | null {
+    if (this._fighters.length >= MAX_ACTIVE_RAGDOLLS) {
+      return null;
+    }
+    const fighter = createRagdoll(this.world, {
+      fighterId: this.nextFighterId++,
+      isPlayer: false,
+      spawnX,
+      spawnY,
+      withWeapon: false,
+    });
+    this._dummies.push(fighter);
+    this._fighters.push(fighter);
+    return fighter;
+  }
 
-    // Floor: top surface at y = 1.0
+  private createArenaBounds(): void {
+    const halfOuter = OUTER_WALL_EXTENT_M * 0.5;
+    const halfArenaW = ARENA_WIDTH_M * 0.5;
+    const halfSpanW = halfArenaW + OUTER_WALL_EXTENT_M;
+    const centerArenaY = ARENA_HEIGHT_M * 0.5;
+    const halfSpanH = centerArenaY + OUTER_WALL_EXTENT_M;
+
+    // Floor: inner top surface at y = ARENA_FLOOR_Y_M (1.0), sealed outward by OUTER_WALL_EXTENT_M
     this.createStaticBox(
       halfArenaW,
-      ARENA_FLOOR_Y_M - halfWall,
-      halfArenaW,
-      halfWall,
+      ARENA_FLOOR_Y_M - halfOuter,
+      halfSpanW,
+      halfOuter,
       'ground',
     );
-    // Ceiling: bottom surface at y = 15.0
+    // Ceiling: inner bottom surface at y = ARENA_CEILING_Y_M (15.0)
     this.createStaticBox(
       halfArenaW,
-      ARENA_CEILING_Y_M + halfWall,
-      halfArenaW,
-      halfWall,
+      ARENA_CEILING_Y_M + halfOuter,
+      halfSpanW,
+      halfOuter,
       'wall',
     );
-    // Left wall: inner face at x = 1.0
+    // Left wall: inner right surface at x = ARENA_LEFT_WALL_X_M (1.0)
     this.createStaticBox(
-      ARENA_LEFT_WALL_X_M - halfWall,
-      interiorCenterY,
-      halfWall,
-      interiorHalfH,
+      ARENA_LEFT_WALL_X_M - halfOuter,
+      centerArenaY,
+      halfOuter,
+      halfSpanH,
       'wall',
     );
-    // Right wall: inner face at x = 29.0
+    // Right wall: inner left surface at x = ARENA_RIGHT_WALL_X_M (29.0)
     this.createStaticBox(
-      ARENA_RIGHT_WALL_X_M + halfWall,
-      interiorCenterY,
-      halfWall,
-      interiorHalfH,
+      ARENA_RIGHT_WALL_X_M + halfOuter,
+      centerArenaY,
+      halfOuter,
+      halfSpanH,
       'wall',
     );
+
+    // Jumpable static platforms tagged as ground
+    for (let i = 0; i < ARENA_PLATFORMS.length; i++) {
+      const p = ARENA_PLATFORMS[i];
+      this.createStaticBox(p.centerX, p.centerY, p.width * 0.5, p.height * 0.5, 'ground');
+    }
   }
 
   private createStaticBox(
@@ -331,6 +382,8 @@ export class PhysicsWorld {
 
       if (fighter.isPlayer) {
         this.updatePlayerControls(fighter, dtSec);
+      } else if (this.isStressMode) {
+        this.updateStressDummyMovement(fighter, dtSec);
       } else {
         this.updateBalance(fighter, 0);
       }
@@ -343,11 +396,12 @@ export class PhysicsWorld {
     this.world.step(dtSec, velocityIterations, positionIterations);
 
     this.resolvePendingImpacts();
+    this.enforceBoundaryContainment();
 
     return this._stepOutput;
   }
 
-  private hasGroundContact(body: planck.Body): boolean {
+  private hasWorldContact(body: planck.Body): boolean {
     for (let ce = body.getContactList(); ce !== null; ce = ce.next) {
       if (!ce.contact.isTouching()) {
         continue;
@@ -355,8 +409,63 @@ export class PhysicsWorld {
       const tagA = ce.contact.getFixtureA().getUserData();
       const tagB = ce.contact.getFixtureB().getUserData();
       if (
-        (isFixtureTag(tagA) && tagA.kind === 'world' && tagA.part === 'ground') ||
-        (isFixtureTag(tagB) && tagB.kind === 'world' && tagB.part === 'ground')
+        (isFixtureTag(tagA) && tagA.kind === 'world') ||
+        (isFixtureTag(tagB) && tagB.kind === 'world')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private hasGroundContact(body: planck.Body): boolean {
+    if (body.getLinearVelocity().y > 1.5) {
+      return false;
+    }
+    for (let ce = body.getContactList(); ce !== null; ce = ce.next) {
+      if (!ce.contact.isTouching()) {
+        continue;
+      }
+      const tagA = ce.contact.getFixtureA().getUserData();
+      const tagB = ce.contact.getFixtureB().getUserData();
+      const aIsGround =
+        isFixtureTag(tagA) && tagA.kind === 'world' && tagA.part === 'ground';
+      const bIsGround =
+        isFixtureTag(tagB) && tagB.kind === 'world' && tagB.part === 'ground';
+      if (!aIsGround && !bIsGround) {
+        continue;
+      }
+      if (ce.contact.getManifold().pointCount <= 0) {
+        continue;
+      }
+      ce.contact.getWorldManifold(this._scratchManifold);
+      const normalY = this._scratchManifold.normal.y;
+      if (aIsGround && !bIsGround && normalY > GROUND_CONTACT_MIN_NORMAL_Y) {
+        return true;
+      }
+      if (bIsGround && !aIsGround && normalY < -GROUND_CONTACT_MIN_NORMAL_Y) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isLegOnPlatformTop(legBody: planck.Body): boolean {
+    const pos = legBody.getPosition();
+    const vel = legBody.getLinearVelocity();
+    if (vel.y > 0.5) {
+      return false;
+    }
+    const legBottomY = pos.y - LEG_HEIGHT_M * 0.5;
+    for (let i = 0; i < ARENA_PLATFORMS.length; i++) {
+      const p = ARENA_PLATFORMS[i];
+      const halfW = p.width * 0.5;
+      const topY = p.centerY + p.height * 0.5;
+      if (
+        pos.x >= p.centerX - halfW &&
+        pos.x <= p.centerX + halfW &&
+        legBottomY >= topY - 0.05 &&
+        legBottomY <= topY + 0.08
       ) {
         return true;
       }
@@ -367,7 +476,9 @@ export class PhysicsWorld {
   private updateGrounded(fighter: RagdollFighter): void {
     if (
       this.hasGroundContact(fighter.bodies.leftLeg) ||
-      this.hasGroundContact(fighter.bodies.rightLeg)
+      this.hasGroundContact(fighter.bodies.rightLeg) ||
+      this.isLegOnPlatformTop(fighter.bodies.leftLeg) ||
+      this.isLegOnPlatformTop(fighter.bodies.rightLeg)
     ) {
       fighter.grounded = true;
       return;
@@ -417,6 +528,58 @@ export class PhysicsWorld {
 
     this.updateBalance(fighter, moveX);
     this.updateWeaponAim(fighter, dtSec);
+  }
+
+  private updateStressDummyMovement(fighter: RagdollFighter, dtSec: number): void {
+    const torso = fighter.bodies.torso;
+    const pos = torso.getPosition();
+    const playerX = this.player.bodies.torso.getPosition().x;
+    const dx = playerX - pos.x;
+
+    const desiredOffset = ((fighter.fighterId % 3) - 1) * 0.7;
+    const targetDx = dx + desiredOffset;
+    const moveX =
+      targetDx > 0.35
+        ? 0.85
+        : targetDx < -0.35
+          ? -0.85
+          : fighter.fighterId % 2 === 0
+            ? 0.45
+            : -0.45;
+
+    fighter.cheatStiffnessTimerSec = CHEAT_STIFFNESS_DURATION_SEC;
+    fighter.walkPhase += dtSec * 10;
+
+    const vel = torso.getLinearVelocity();
+    const targetVx = moveX * (PLAYER_MOVE_SPEED_MPS * 0.78);
+    const deltaVx = targetVx - vel.x;
+    const impulseX = clamp(
+      deltaVx * 0.55,
+      -PLAYER_MOVE_IMPULSE * 0.85,
+      PLAYER_MOVE_IMPULSE * 0.85,
+    );
+
+    torso.applyLinearImpulse(
+      this._scratchVecA.set(impulseX, 0),
+      torso.getWorldCenter(),
+      true,
+    );
+
+    if (
+      fighter.grounded &&
+      fighter.jumpCooldownSec <= 0 &&
+      Math.sin(fighter.walkPhase * 0.25 + fighter.fighterId * 1.3) > 0.96
+    ) {
+      torso.applyLinearImpulse(
+        this._scratchVecA.set(0, PLAYER_JUMP_IMPULSE * 0.75),
+        torso.getWorldCenter(),
+        true,
+      );
+      fighter.jumpCooldownSec = JUMP_COOLDOWN_SEC * 4;
+      fighter.grounded = false;
+    }
+
+    this.updateBalance(fighter, moveX);
   }
 
   private updateBalance(fighter: RagdollFighter, moveX: number): void {
@@ -557,7 +720,11 @@ export class PhysicsWorld {
         -18,
         18,
       );
-      fighter.joints.rightShoulder.setMaxMotorTorque(RIGHT_ARM_IDLE_TORQUE);
+      const idleTorque =
+        fighter.weaponBody !== null && this.hasWorldContact(fighter.weaponBody)
+          ? 4
+          : RIGHT_ARM_IDLE_TORQUE;
+      fighter.joints.rightShoulder.setMaxMotorTorque(idleTorque);
       fighter.joints.rightShoulder.setMotorSpeed(speed);
     }
   }
@@ -587,12 +754,17 @@ export class PhysicsWorld {
         continue;
       }
 
-      const weaponPointVel = weaponBody.getLinearVelocityFromWorldPoint(
-        this._scratchVecA.set(pending.worldX, pending.worldY),
-      );
+      const wCenter = weaponBody.getWorldCenter();
+      const wLinVel = weaponBody.getLinearVelocity();
+      const wAngVel = weaponBody.getAngularVelocity();
+      const rx = pending.worldX - wCenter.x;
+      const ry = pending.worldY - wCenter.y;
+      const weaponPointVx = wLinVel.x - wAngVel * ry;
+      const weaponPointVy = wLinVel.y + wAngVel * rx;
+
       const targetVel = targetBody.getLinearVelocity();
-      const relVx = weaponPointVel.x - targetVel.x;
-      const relVy = weaponPointVel.y - targetVel.y;
+      const relVx = weaponPointVx - targetVel.x;
+      const relVy = weaponPointVy - targetVel.y;
       const relSpeed = Math.hypot(relVx, relVy);
 
       if (relSpeed < MIN_WEAPON_IMPACT_SPEED) {
@@ -650,6 +822,81 @@ export class PhysicsWorld {
     }
 
     this._pendingImpactCount = 0;
+  }
+
+  private containBody(body: planck.Body, inset: number): void {
+    const vel = body.getLinearVelocity();
+    let vx = vel.x;
+    let vy = vel.y;
+
+    const speedSq = vx * vx + vy * vy;
+    const maxSpeedSq = MAX_BODY_SPEED_MPS * MAX_BODY_SPEED_MPS;
+    if (speedSq > maxSpeedSq) {
+      const scale = MAX_BODY_SPEED_MPS / Math.sqrt(speedSq);
+      vx *= scale;
+      vy *= scale;
+      body.setLinearVelocity(this._scratchVecA.set(vx, vy));
+    }
+
+    const pos = body.getPosition();
+    const minX = ARENA_LEFT_WALL_X_M + inset;
+    const maxX = ARENA_RIGHT_WALL_X_M - inset;
+    const minY = ARENA_FLOOR_Y_M + inset;
+    const maxY = ARENA_CEILING_Y_M - inset;
+
+    let clampedX = pos.x;
+    let clampedY = pos.y;
+    let clamped = false;
+
+    if (clampedX < minX) {
+      clampedX = minX;
+      if (vx < 0) vx = 0;
+      clamped = true;
+    } else if (clampedX > maxX) {
+      clampedX = maxX;
+      if (vx > 0) vx = 0;
+      clamped = true;
+    }
+
+    if (clampedY < minY) {
+      clampedY = minY;
+      if (vy < 0) vy = 0;
+      clamped = true;
+    } else if (clampedY > maxY) {
+      clampedY = maxY;
+      if (vy > 0) vy = 0;
+      clamped = true;
+    }
+
+    if (clamped) {
+      const prevAngle = body.getAngle();
+      body.setTransform(
+        this._scratchVecA.set(clampedX, clampedY),
+        prevAngle,
+      );
+      const sweep = (body as unknown as PlanckBodySweep).m_sweep;
+      if (sweep !== undefined) {
+        sweep.a = prevAngle;
+        sweep.a0 = prevAngle;
+      }
+      body.setLinearVelocity(this._scratchVecB.set(vx, vy));
+    }
+  }
+
+  private enforceBoundaryContainment(): void {
+    for (let i = 0; i < this._fighters.length; i++) {
+      const f = this._fighters[i];
+      const b = f.bodies;
+      this.containBody(b.head, 0.28);
+      this.containBody(b.torso, 0.28);
+      this.containBody(b.leftArm, 0.14);
+      this.containBody(b.rightArm, 0.14);
+      this.containBody(b.leftLeg, 0.14);
+      this.containBody(b.rightLeg, 0.14);
+      if (f.weaponBody !== null) {
+        this.containBody(f.weaponBody, 0.08);
+      }
+    }
   }
 
   resetArena(): void {

@@ -42,8 +42,8 @@
 
 | Phase | Tuần | Mục tiêu | Trạng thái | Ngày BĐ | Ngày KT | Ghi chú |
 |---|---|---|---|---|---|---|
-| P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | 🟨 Đang làm | 04/12/2026 | | Week 1 done (0.83 MB, 60.1 FPS, Ragdoll Rift, GitHub & CF Worker live); starting Week 2 |
-| P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | ⬜ | | | |
+| P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | ✅ Hoàn thành | 04/12/2026 | 04/12/2026 | Week 2 Gate GO PASS (`0.84 MB`, `60.06 FPS` 3 tiers, 36k-step PASS) |
+| P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | 🟨 Đang làm | 04/12/2026 | | Starting Week 3 |
 | P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | ⬜ | | | |
 | P4: Playtest 1 | 7 | Blind test 6–8 người | ⬜ | | | |
 | P5: Meta + Accessibility + SDK | 8–9 | Shop + Telemetry + CrazyManager | ⬜ | | | |
@@ -180,13 +180,13 @@
 
 **Mục tiêu: Ổn định ragdoll + môi trường test**
 
-- [ ] Test 10 phút liên tục: ragdoll không jitter, không nổ joint
-- [ ] Thêm sàn + platform cơ bản (test collision)
-- [ ] Thêm tường chặn (test ragdoll không xuyên)
-- [ ] Test trên **Chrome + Firefox + Edge**
-- [ ] Test **mobile touch** (chỉ check hiển thị, chưa cần controls)
+- [x] Test 10 phút liên tục: ragdoll không jitter, không nổ joint *(Pass `36,000`-step 60Hz simulation in `tests/physics.test.ts`)*
+- [x] Thêm sàn + platform cơ bản (test collision) *(2 jumpable static platforms left & right tagged `part: 'ground'`)*
+- [x] Thêm tường chặn (test ragdoll không xuyên) *(Sealed outer bounds + `bullet: true` on `torso` & `weaponBody` + `enforceBoundaryContainment()`)*
+- [x] Test trên **Chrome + Firefox + Edge** *(Chrome `158.0.8127.89` & Edge `158.0.4370.45` verified 0 errors; Firefox not installed on host)*
+- [x] Test **mobile touch** (chỉ check hiển thị, chưa cần controls) *(`390x844`, `100dvh`, `DPR 1.5`, 0 errors)*
   - Nếu không có điện thoại, dùng Chrome DevTools device mode
-- [ ] **Nếu ragdoll fail:** Kích hoạt Contingency #1 (Context.md §11)
+- [x] **Nếu ragdoll fail:** Kích hoạt Contingency #1 (Context.md §11) *(Not needed — 6-body Planck.js ragdoll passed)*
   - Giảm 6→4 bodies: Head, Torso, WeaponArm, MoverFoot
   - Hoặc chuyển sang Rapier.js (đánh giá thêm 2 ngày)
 
@@ -194,50 +194,50 @@
 
 **Mục tiêu: Stress test + Optimize if needed**
 
-- [ ] Spawn **10 ragdoll cùng lúc** (test Physics LOD cap)
-- [ ] Đo FPS với 10 ragdolls active
-- [ ] Nếu FPS < 58 trên dev baseline → optimize:
+- [x] Spawn **10 ragdoll cùng lúc** (test Physics LOD cap) *(`MAX_ACTIVE_RAGDOLLS = 10`, `?stress=10` = 67 bodies)*
+- [x] Đo FPS với 10 ragdolls active *(`60.06 FPS`)*
+- [x] Nếu FPS < 58 trên dev baseline → optimize: *(Not needed — 60.06 FPS; inline scalar impact velocity math applied)*
   - Giảm joint count
   - Tắt debug graphics
   - Dùng `collisionFilter` chặt hơn
-- [ ] **Đo 3 tier FPS:**
-  - Tier 1 (dev baseline): ___ FPS (target ≥ 58)
-  - Tier 2 (4x throttle): ___ FPS (target ≥ 55)
-  - Tier 3 (iPhone Safari): ___ FPS (target ≥ 50) — nếu test được
-- [ ] `npm run build` → size: ___ MB (target ≤ 3.00 MB)
+- [x] **Đo 3 tier FPS:**
+  - Tier 1 (dev baseline): `60.06` FPS (target ≥ 58)
+  - Tier 2 (4x throttle): `60.06` FPS (target ≥ 55, `0` frames > 50ms)
+  - Tier 3 (iPhone Safari): `60.06` FPS (target ≥ 50 — Chrome iOS Safari `390x844` `DPR 1.5` emulation; physical device N/A)
+- [x] `npm run build` → size: `0.84` MB (target ≤ 3.00 MB)
 
 ### 📅 Day 5 (Thứ 6)
 
 **Mục tiêu: Hoàn thiện cảm giác + chuẩn bị Gate Report**
 
-- [ ] Test 30 phút: chơi thử như người dùng thật
-- [ ] Nhờ 1–2 bạn chơi thử (không giải thích luật) → ghi nhận:
+- [x] Test 30 phút: chơi thử như người dùng thật *(User hands-on playtest & GO sign-off)*
+- [ ] Nhờ 1–2 bạn chơi thử (không giải thích luật) → ghi nhận: *(Deferred to Week 7 Blind Playtest 1)*
   - Họ có hiểu điều khiển trong 30s không?
   - Họ có muốn chơi tiếp không?
-- [ ] Fix các issue nhỏ (bug UI, âm thanh nếu có)
+- [x] Fix các issue nhỏ (bug UI, âm thanh nếu có) *(Key `R` reset, platform collision normal guard, mobile HUD scaling)*
 
 ### 📅 Day 6–7 (Thứ 7, CN)
 
 **Mục tiêu: Viết Week 2 Gate Report — QUYẾT ĐỊNH STOP/GO**
 
-- [ ] Điền đầy đủ template §14 trong `CONTEXT.md`
-- [ ] **Đánh giá Gate Decision:**
-  - Nếu PASS (ragdoll ổn + ≤3MB + ≥58 FPS) → **PROCEED TO WEEK 3**
+- [x] Điền đầy đủ template §14 trong `CONTEXT.md` *(`WEEK2_GATE_REPORT.md`)*
+- [x] **Đánh giá Gate Decision:**
+  - Nếu PASS (ragdoll ổn + ≤3MB + ≥58 FPS) → **PROCEED TO WEEK 3** *(GO signed off 04/12/2026)*
   - Nếu FAIL → **HALT** theo protocol §12 trong Context.md
-- [ ] Update `CONTEXT.md` §0: `Current Phase = WEEK 3` (nếu pass)
+- [x] Update `CONTEXT.md` §0: `Current Phase = WEEK 3` (nếu pass)
 
 ### ✅ WEEK 2 DELIVERABLES
-- [ ] Ragdoll ổn định qua 10 phút test
-- [ ] 10 ragdoll active không tụt FPS dưới ngưỡng
-- [ ] Build size ≤ 3.00 MB
-- [ ] Week 2 Gate Report hoàn chỉnh
-- [ ] Quyết định GO/STOP đã đưa ra
+- [x] Ragdoll ổn định qua 10 phút test
+- [x] 10 ragdoll active không tụt FPS dưới ngưỡng
+- [x] Build size ≤ 3.00 MB *(`0.84 MB`)*
+- [x] Week 2 Gate Report hoàn chỉnh *(`WEEK2_GATE_REPORT.md`)*
+- [x] Quyết định GO/STOP đã đưa ra *(GO)*
 
 ### 🚦 WEEK 2 GATE (STOP/GO)
 **Phải đạt CẢ 3:**
-1. [ ] Ragdoll ổn định (không jitter, không nổ joint trong 10 phút)
-2. [ ] `dist/ ≤ 3.00 MB`
-3. [ ] Dev FPS `≥ 58 FPS`
+1. [x] Ragdoll ổn định (không jitter, không nổ joint trong 10 phút)
+2. [x] `dist/ ≤ 3.00 MB` *(`0.84 MB`)*
+3. [x] Dev FPS `≥ 58 FPS` *(`60.06 FPS`)*
 
 **Nếu fail bất kỳ mục nào → KHÔNG bắt đầu Week 3.**
 

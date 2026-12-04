@@ -1,11 +1,12 @@
 import {
+  MAX_ACTIVE_RAGDOLLS,
   MAX_IMPACT_EVENTS_PER_STEP,
   POSITION_ITERATIONS,
   VELOCITY_ITERATIONS,
 } from './config/constants';
 import { FixedTimestep } from './core/FixedTimestep';
 import { createEmptyInputState, InputManager } from './core/InputManager';
-import { ImpactEvent, PhysicsWorld } from './core/PhysicsWorld';
+import { ImpactEvent, PhysicsWorld, PhysicsWorldOptions } from './core/PhysicsWorld';
 import { ArenaScene } from './scenes/ArenaScene';
 
 export interface WobbleDebugState {
@@ -15,6 +16,9 @@ export interface WobbleDebugState {
   dummyKnockTotal: number;
   hitStopActive: boolean;
   fixedSteps: number;
+  activeRagdolls: number;
+  bodyCount: number;
+  stressMode: boolean;
 }
 
 declare global {
@@ -25,6 +29,37 @@ declare global {
 
 const IMPACT_BUFFER_CAPACITY = MAX_IMPACT_EVENTS_PER_STEP * 4;
 
+function parseStressWorldOptions(): PhysicsWorldOptions | undefined {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+  const stressParam = new URLSearchParams(window.location.search).get('stress');
+  if (stressParam === null) {
+    return undefined;
+  }
+
+  const normalized = stressParam.trim().toLowerCase();
+  let totalRagdolls: number | null = null;
+
+  if (normalized === 'true') {
+    totalRagdolls = MAX_ACTIVE_RAGDOLLS;
+  } else if (/^\d+$/.test(normalized)) {
+    const parsed = Number.parseInt(normalized, 10);
+    if (parsed >= 2) {
+      totalRagdolls = Math.min(parsed, MAX_ACTIVE_RAGDOLLS);
+    }
+  }
+
+  if (totalRagdolls === null) {
+    return undefined;
+  }
+
+  return {
+    dummyCount: totalRagdolls - 1,
+    continuousCollision: true,
+  };
+}
+
 async function bootstrap(): Promise<void> {
   const mountElement = document.getElementById('app');
   if (mountElement === null) {
@@ -32,7 +67,11 @@ async function bootstrap(): Promise<void> {
   }
 
   const inputManager = new InputManager();
-  const physicsWorld = new PhysicsWorld();
+  const stressOptions = parseStressWorldOptions();
+  const physicsWorld =
+    stressOptions !== undefined
+      ? new PhysicsWorld(stressOptions)
+      : new PhysicsWorld();
   const fixedTimestep = new FixedTimestep();
   const arenaScene = new ArenaScene();
 
@@ -64,6 +103,9 @@ async function bootstrap(): Promise<void> {
     dummyKnockTotal: 0,
     hitStopActive: false,
     fixedSteps: 0,
+    activeRagdolls: physicsWorld.allFighters.length,
+    bodyCount: physicsWorld.getBodySnapshotCount(),
+    stressMode: physicsWorld.isStressMode,
   };
   window.__WOBBLE_STATE__ = debugState;
 
@@ -137,6 +179,13 @@ async function bootstrap(): Promise<void> {
     bufferedImpactCount = 0;
     hitStopRenderedThisFrame = false;
 
+    if (inputManager.consumeResetPressed()) {
+      bufferedImpactCount = 0;
+      physicsWorld.resetArena();
+      fixedTimestep.reset();
+      arenaScene.resetEffects();
+    }
+
     fixedTimestep.advance(rawDeltaMs, onFixedStep, onHitStopRender);
 
     if (!hitStopRenderedThisFrame) {
@@ -161,6 +210,9 @@ async function bootstrap(): Promise<void> {
     debugState.dummyKnockTotal = knockTotal;
     debugState.hitStopActive = fixedTimestep.hitStopRemainingMs > 0;
     debugState.fixedSteps = totalFixedSteps;
+    debugState.activeRagdolls = physicsWorld.allFighters.length;
+    debugState.bodyCount = physicsWorld.getBodySnapshotCount();
+    debugState.stressMode = physicsWorld.isStressMode;
 
     requestAnimationFrame(frameLoop);
   };

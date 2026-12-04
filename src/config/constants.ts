@@ -16,11 +16,43 @@ export const ARENA_FLOOR_Y_M = 1.0;
 export const ARENA_CEILING_Y_M = 15.0;
 export const ARENA_LEFT_WALL_X_M = 1.0;
 export const ARENA_RIGHT_WALL_X_M = 29.0;
+export const OUTER_WALL_EXTENT_M = 4.0;
+export const MAX_BODY_SPEED_MPS = 24;
+export const GROUND_CONTACT_MIN_NORMAL_Y = 0.25;
+
+export interface StaticPlatformDef {
+  readonly id: 'left' | 'right';
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export const ARENA_PLATFORMS: readonly StaticPlatformDef[] = [
+  { id: 'left', centerX: 7.5, centerY: 4.05, width: 6.0, height: 0.5 },
+  { id: 'right', centerX: 22.5, centerY: 4.05, width: 6.0, height: 0.5 },
+] as const;
+
+export const MAX_ACTIVE_RAGDOLLS = 10;
+export const DEFAULT_DUMMY_COUNT = 3;
+export const STRESS_DUMMY_COUNT = MAX_ACTIVE_RAGDOLLS - 1;
 
 export const PLAYER_SPAWN_X_M = 6.0;
 export const PLAYER_SPAWN_Y_M = 2.6;
 export const DUMMY_SPAWN_XS_M = [18.0, 22.0, 26.0] as const;
 export const DUMMY_SPAWN_Y_M = 2.6;
+
+export const STRESS_DUMMY_SPAWNS: readonly { readonly x: number; readonly y: number }[] = [
+  { x: 10.5, y: 2.6 },
+  { x: 13.0, y: 2.6 },
+  { x: 15.5, y: 2.6 },
+  { x: 18.0, y: 2.6 },
+  { x: 20.5, y: 2.6 },
+  { x: 23.0, y: 2.6 },
+  { x: 25.5, y: 2.6 },
+  { x: 7.5, y: 5.9 },
+  { x: 22.5, y: 5.9 },
+] as const;
 
 export const COLLISION_CATEGORY = {
   WORLD: 0x0001,

@@ -156,6 +156,7 @@ export function createRagdoll(
   // Torso
   const torso = world.createDynamicBody({
     position: new planck.Vec2(spawnX, spawnY),
+    bullet: true,
     linearDamping,
     angularDamping,
     allowSleep: false,

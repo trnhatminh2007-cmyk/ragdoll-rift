@@ -3,6 +3,7 @@ import { ARENA_HEIGHT_M, ARENA_WIDTH_M, PIXELS_PER_METER } from '../config/const
 export interface InputState {
   moveX: number;
   jumpPressed: boolean;
+  resetPressed: boolean;
   aimAngleRad: number;
   aimActive: boolean;
   swingTriggered: boolean;
@@ -15,6 +16,7 @@ export function createEmptyInputState(): InputState {
   return {
     moveX: 0,
     jumpPressed: false,
+    resetPressed: false,
     aimAngleRad: 0,
     aimActive: false,
     swingTriggered: false,
@@ -44,6 +46,7 @@ export class InputManager {
 
   private jumpQueued = false;
   private swingQueued = false;
+  private resetQueued = false;
 
   private isTouchActive = false;
   private mouseAimActive = false;
@@ -104,6 +107,11 @@ export class InputManager {
           this.jumpQueued = true;
         }
         this.keyW = true;
+        break;
+      case 'KeyR':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.resetQueued = true;
+        }
         break;
       default:
         break;
@@ -247,6 +255,7 @@ export class InputManager {
     this.touchMoveX = 0;
     this.touchAimActive = false;
     this.leftJumpTriggered = false;
+    this.resetQueued = false;
   };
 
   constructor() {
@@ -293,6 +302,12 @@ export class InputManager {
     return this.leftCurrentY;
   }
 
+  consumeResetPressed(): boolean {
+    const pressed = this.resetQueued;
+    this.resetQueued = false;
+    return pressed;
+  }
+
   pollInput(out: InputState): void {
     const moveLeft = this.keyA || this.keyLeft ? -1 : 0;
     const moveRight = this.keyD || this.keyRight ? 1 : 0;
@@ -301,6 +316,9 @@ export class InputManager {
 
     out.jumpPressed = this.jumpQueued;
     this.jumpQueued = false;
+
+    out.resetPressed = this.resetQueued;
+    this.resetQueued = false;
 
     out.swingTriggered = this.swingQueued;
     this.swingQueued = false;

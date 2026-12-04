@@ -1,5 +1,13 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
+import {
+  ARENA_HEIGHT_M,
+  ARENA_PLATFORMS,
+  ARENA_WIDTH_M,
+  MAX_ACTIVE_RAGDOLLS,
+  STRESS_DUMMY_COUNT,
+  STRESS_DUMMY_SPAWNS,
+} from '../src/config/constants';
 import { STRINGS } from '../src/config/strings';
 
 const coreFiles = import.meta.glob<string>('/src/core/**/*.ts', {
@@ -115,10 +123,26 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('tracks Context.md §0 at WEEK 2 gated behind Week 2 Gate (not WEEK 3 yet)', () => {
+  it('tracks Context.md §0 at WEEK 3 after Week 2 Gate GO (not WEEK 4 yet)', () => {
     const contextMd = rootConfigFiles['/Context.md'];
     expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 2\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 3\b/);
+    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 3\b/);
+    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 4\b/);
+  });
+
+  it('enforces Week 2 LOD cap (MAX_ACTIVE_RAGDOLLS === 10) and dual static platforms (ARENA_PLATFORMS.length === 2)', () => {
+    expect(MAX_ACTIVE_RAGDOLLS).toBe(10);
+    expect(STRESS_DUMMY_COUNT).toBe(9);
+    expect(STRESS_DUMMY_SPAWNS).toHaveLength(9);
+
+    expect(ARENA_PLATFORMS).toHaveLength(2);
+    for (const platform of ARENA_PLATFORMS) {
+      expect(platform.width).toBeGreaterThan(0);
+      expect(platform.height).toBeGreaterThan(0);
+      expect(platform.centerX - platform.width * 0.5).toBeGreaterThan(1.0);
+      expect(platform.centerX + platform.width * 0.5).toBeLessThan(ARENA_WIDTH_M - 1.0);
+      expect(platform.centerY - platform.height * 0.5).toBeGreaterThan(1.0);
+      expect(platform.centerY + platform.height * 0.5).toBeLessThan(ARENA_HEIGHT_M - 1.0);
+    }
   });
 });

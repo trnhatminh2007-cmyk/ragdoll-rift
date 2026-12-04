@@ -11,6 +11,7 @@ import {
 import { Howler } from 'howler';
 import {
   ARENA_HEIGHT_M,
+  ARENA_PLATFORMS,
   ARENA_WIDTH_M,
   ARM_HEIGHT_M,
   ARM_WIDTH_M,
@@ -244,6 +245,24 @@ export class ArenaScene {
     this.arenaGraphics
       .rect(wallPx, wallPx, wPx - wallPx * 2, hPx - wallPx * 2)
       .stroke({ color: 0x60708f, width: 2 });
+
+    // Jumpable static platforms (Y-up meters -> Y-down pixels)
+    for (let i = 0; i < ARENA_PLATFORMS.length; i++) {
+      const p = ARENA_PLATFORMS[i];
+      const platX = (p.centerX - p.width * 0.5) * PIXELS_PER_METER;
+      const platY =
+        (ARENA_HEIGHT_M - (p.centerY + p.height * 0.5)) * PIXELS_PER_METER;
+      const platW = p.width * PIXELS_PER_METER;
+      const platH = p.height * PIXELS_PER_METER;
+
+      this.arenaGraphics
+        .rect(platX, platY, platW, platH)
+        .fill(PALETTE.ARENA_BORDER)
+        .stroke({ color: 0x60708f, width: 2 });
+      this.arenaGraphics
+        .rect(platX + 1, platY + 1, platW - 2, 3)
+        .fill(0x8fa3bf);
+    }
   }
 
   private buildParticleSystem(): void {
@@ -511,14 +530,52 @@ export class ArenaScene {
     this.titleText.position.set(padX, padY);
     this.statusText.position.set(padX, padY + 24);
     this.fpsText.position.set(this.viewportWidth - padX, padY);
+    this.layoutBottomHudTexts(padX, padY);
+  }
+
+  private layoutBottomHudTexts(padX = 16, padY = 12): void {
+    const maxHudWidth = Math.max(1, this.viewportWidth - padX * 2);
+    const portraitScale =
+      this.viewportWidth < 460 ? this.viewportWidth / 460 : 1;
+
+    this.controlsText.scale.set(1);
+    const controlsNaturalW = this.controlsText.width;
+    const controlsScale =
+      controlsNaturalW > 0
+        ? Math.min(portraitScale, maxHudWidth / controlsNaturalW)
+        : portraitScale;
+    this.controlsText.scale.set(controlsScale);
     this.controlsText.position.set(
       this.viewportWidth * 0.5,
       this.viewportHeight - padY,
     );
+
+    this.audioPromptText.scale.set(1);
+    const audioNaturalW = this.audioPromptText.width;
+    const audioScale =
+      audioNaturalW > 0
+        ? Math.min(portraitScale, maxHudWidth / audioNaturalW)
+        : portraitScale;
+    this.audioPromptText.scale.set(audioScale);
     this.audioPromptText.position.set(
       this.viewportWidth - padX,
-      this.viewportHeight - padY - 22,
+      this.viewportHeight - padY - this.controlsText.height - 6,
     );
+  }
+
+  resetEffects(): void {
+    this.shakeIntensityPx = 0;
+    this.worldContainer.position.set(0, 0);
+
+    while (this.activeParticles.length > 0) {
+      const p = this.activeParticles.pop();
+      if (p !== undefined && this.particlePool !== null) {
+        this.particlePool.release(p);
+      }
+    }
+
+    this.lastDisplayedKnocks = -1;
+    this.lastHudUpdateMs = -HUD_UPDATE_INTERVAL_MS;
   }
 
   render(
@@ -789,7 +846,10 @@ export class ArenaScene {
     }
     if (knockTotal !== this.lastDisplayedKnocks) {
       this.lastDisplayedKnocks = knockTotal;
-      this.statusText.text = `${STRINGS.HUD_WAVE}  |  ${STRINGS.HUD_DUMMIES_KNOCKED}: ${knockTotal}`;
+      const modeLabel = physics.isStressMode
+        ? STRINGS.HUD_STRESS_MODE
+        : STRINGS.HUD_WAVE;
+      this.statusText.text = `${modeLabel}  |  ${STRINGS.HUD_DUMMIES_KNOCKED}: ${knockTotal}`;
     }
 
     if (input.isTouchActive !== this.lastDisplayedTouch) {
@@ -797,6 +857,7 @@ export class ArenaScene {
       this.controlsText.text = input.isTouchActive
         ? STRINGS.CONTROLS_HINT_MOBILE
         : STRINGS.CONTROLS_HINT_DESKTOP;
+      this.layoutBottomHudTexts();
     }
   }
 
