@@ -1,8 +1,14 @@
 import {
   ARENA_CEILING_Y_M,
   ARENA_FLOOR_Y_M,
+  ARENA_LEFT_WALL_X_M,
   ARENA_PLATFORMS,
+  ARENA_RIGHT_WALL_X_M,
+  DRAFT_TRIGGER_WAVES,
   ENEMY_ARCHETYPES,
+  ENEMY_KILL_BASE_GOLD,
+  ENEMY_KILL_BASE_XP,
+  getWaveScaledHp,
   GRAVITY_Y,
   MAX_ACTIVE_ENEMIES,
   MAX_ACTIVE_SUPPLY_DROPS,
@@ -13,9 +19,11 @@ import {
   SUPPLY_DROP_MIN_INTERVAL_SEC,
   SUPPLY_HEAL_FRACTION,
   SUPPLY_PICKUP_RADIUS_M,
-  WAVE_HP_SCALE_BASE,
+  WAVE_CLEAR_BASE_GOLD,
+  WAVE_CLEAR_BASE_XP,
   type EnemyArchetypeId,
 } from '../config/constants';
+import { type UpgradeCardId, UpgradeSystem } from './UpgradeSystem';
 import type {
   BossInfoSnapshot,
   PositionSnapshot,
@@ -41,6 +49,8 @@ export interface WaveScheduleEntry {
 export interface WaveManagerOptions {
   supplyIntervalRangeSec?: readonly [number, number];
   rng?: () => number;
+  enableRoguelite?: boolean;
+  upgradeSystem?: UpgradeSystem;
 }
 
 export const WAVE_SCHEDULE: readonly WaveScheduleEntry[] = [
@@ -193,19 +203,14 @@ interface MutableSupplyDropItem {
   active: boolean;
 }
 
-export function getWaveScaledHp(archetype: EnemyArchetypeId, wave: number): number {
-  const cfg = ENEMY_ARCHETYPES[archetype];
-  if (cfg.isBoss) {
-    return cfg.baseHp;
-  }
-  const safeWave = Number.isFinite(wave) ? Math.max(1, Math.trunc(wave)) : 1;
-  return Math.round(cfg.baseHp * Math.pow(WAVE_HP_SCALE_BASE, safeWave - 1));
-}
+export { getWaveScaledHp };
 
 export class WaveManager {
   private readonly _rng: () => number;
   private readonly _supplyMinIntervalSec: number;
   private readonly _supplyMaxIntervalSec: number;
+  private readonly _rogueliteEnabled: boolean;
+  private readonly _upgradeSystem: UpgradeSystem | null;
 
   private readonly _spawnQueue: EnemyArchetypeId[];
   private _queueHead = 0;
@@ -235,9 +240,18 @@ export class WaveManager {
   private _waveKilledCount = 0;
   private _lastLivingCount = 0;
   private _totalKilled = 0;
+  private _runGold = 0;
+  private _runXp = 0;
 
   constructor(options: WaveManagerOptions = {}) {
     this._rng = options.rng ?? Math.random;
+    this._rogueliteEnabled =
+      options.enableRoguelite === false
+        ? false
+        : options.enableRoguelite === true || options.upgradeSystem !== undefined;
+    this._upgradeSystem = this._rogueliteEnabled
+      ? (options.upgradeSystem ?? new UpgradeSystem({ rng: this._rng }))
+      : null;
 
     const rawRange = options.supplyIntervalRangeSec;
     if (rawRange !== undefined) {
@@ -306,6 +320,22 @@ export class WaveManager {
     return this._totalKilled;
   }
 
+  get runGold(): number {
+    return this._runGold;
+  }
+
+  get runXp(): number {
+    return this._runXp;
+  }
+
+  get rogueliteEnabled(): boolean {
+    return this._rogueliteEnabled;
+  }
+
+  get upgradeSystem(): UpgradeSystem | null {
+    return this._upgradeSystem;
+  }
+
   get waveClearRemainingSec(): number {
     return this._waveClearTimerSec;
   }
@@ -341,9 +371,15 @@ export class WaveManager {
     this._waveClearTimerSec = 0;
     this._spawnCooldownSec = 0;
     this._totalKilled = 0;
+    this._runGold = 0;
+    this._runXp = 0;
     this._lastLivingCount = 0;
     this._supplyEventCount = 0;
     this._nextSupplyDropId = 1;
+
+    if (this._upgradeSystem !== null) {
+      this._upgradeSystem.reset();
+    }
 
     for (let i = 0; i < MAX_ACTIVE_SUPPLY_DROPS; i++) {
       const slot = this._supplyDrops[i];
@@ -421,16 +457,30 @@ export class WaveManager {
       return;
     }
 
+    if (this._runState === 'drafting') {
+      return;
+    }
+
     const safeDt = dtSec > 0 && Number.isFinite(dtSec) ? dtSec : 0;
 
     if (this._runState === 'wave_clear') {
       this._waveClearTimerSec -= safeDt;
       if (this._waveClearTimerSec <= 0) {
         this._waveClearTimerSec = 0;
-        this._currentWave += 1;
-        world.respawnBarrels();
-        this.enqueueWave(this._currentWave);
-        this._runState = 'playing';
+        if (
+          this._rogueliteEnabled &&
+          this._upgradeSystem !== null &&
+          DRAFT_TRIGGER_WAVES.includes(this._currentWave) &&
+          this._upgradeSystem.hasEligibleCards()
+        ) {
+          this._upgradeSystem.openDraft();
+          this._runState = 'drafting';
+        } else {
+          this._currentWave += 1;
+          world.respawnBarrels();
+          this.enqueueWave(this._currentWave);
+          this._runState = 'playing';
+        }
       }
       return;
     }
@@ -448,7 +498,11 @@ export class WaveManager {
       const archetype = this._spawnQueue[this._queueHead];
       const spawnX = this.pickSafeEnemySpawnX(archetype);
       const spawnY = this.computeSafeSpawnY(archetype, spawnX);
-      const scaledHp = getWaveScaledHp(archetype, this._currentWave);
+      const scaledHp = getWaveScaledHp(
+        archetype,
+        this._currentWave,
+        this._rogueliteEnabled,
+      );
 
       if (!world.spawnEnemy(archetype, spawnX, spawnY, scaledHp)) {
         break;
@@ -468,13 +522,27 @@ export class WaveManager {
     const living = world.getLivingEnemyCount();
     this._lastLivingCount = living;
 
+    const xpGoldMult =
+      this._rogueliteEnabled && this._upgradeSystem !== null
+        ? this._upgradeSystem.modifiers.xpGoldMultiplier
+        : 1;
+
     const waveKilled = this._waveSpawnedCount - living;
     if (waveKilled > this._waveKilledCount) {
-      this._totalKilled += waveKilled - this._waveKilledCount;
+      const deltaKills = waveKilled - this._waveKilledCount;
+      this._totalKilled += deltaKills;
       this._waveKilledCount = waveKilled;
+      this._runGold += Math.round(ENEMY_KILL_BASE_GOLD * deltaKills * xpGoldMult);
+      this._runXp += Math.round(ENEMY_KILL_BASE_XP * deltaKills * xpGoldMult);
     }
 
     if (this._queueLength === 0 && living === 0) {
+      this._runGold += Math.round(
+        WAVE_CLEAR_BASE_GOLD * this._currentWave * xpGoldMult,
+      );
+      this._runXp += Math.round(
+        WAVE_CLEAR_BASE_XP * this._currentWave * xpGoldMult,
+      );
       if (this._currentWave >= TOTAL_WAVES) {
         this._runState = 'victory';
       } else {
@@ -482,6 +550,28 @@ export class WaveManager {
         this._waveClearTimerSec = WAVE_CLEAR_DELAY_SEC;
       }
     }
+  }
+
+  confirmDraftPick(slotIndex: number, world: WaveWorldPort): UpgradeCardId | null {
+    if (this._runState !== 'drafting' || this._upgradeSystem === null) {
+      return null;
+    }
+    const pickedId = this._upgradeSystem.pickCard(slotIndex);
+    if (pickedId === null) {
+      return null;
+    }
+    const newStackCount = this._upgradeSystem.getStackCount(pickedId);
+    world.onUpgradeCardPicked?.(
+      pickedId,
+      newStackCount,
+      this._upgradeSystem.modifiers,
+    );
+    world.applyUpgradeModifiers?.(this._upgradeSystem.modifiers);
+    this._currentWave += 1;
+    world.respawnBarrels();
+    this.enqueueWave(this._currentWave);
+    this._runState = 'playing';
+    return pickedId;
   }
 
   private updateWave10Stress(dtSec: number, world: WaveWorldPort): void {
@@ -584,6 +674,15 @@ export class WaveManager {
 
     const hasPlayerPos = world.getPlayerPosition(this._playerPosScratch);
     const pickupRadiusSq = SUPPLY_PICKUP_RADIUS_M * SUPPLY_PICKUP_RADIUS_M;
+    const magnetRadiusM =
+      this._rogueliteEnabled && this._upgradeSystem !== null
+        ? this._upgradeSystem.modifiers.magnetRadiusM
+        : 0;
+    const magnetSpeedMps =
+      this._rogueliteEnabled && this._upgradeSystem !== null
+        ? this._upgradeSystem.modifiers.magnetSpeedMps
+        : 0;
+    const magnetRadiusSq = magnetRadiusM * magnetRadiusM;
 
     for (let i = 0; i < MAX_ACTIVE_SUPPLY_DROPS; i++) {
       const drop = this._supplyDrops[i];
@@ -622,6 +721,26 @@ export class WaveManager {
       }
 
       if (hasPlayerPos) {
+        if (magnetRadiusM > 0 && magnetSpeedMps > 0) {
+          const mdx = this._playerPosScratch.x - drop.x;
+          const mdy = this._playerPosScratch.y - drop.y;
+          const distSq = mdx * mdx + mdy * mdy;
+          if (distSq > 0.0001 && distSq <= magnetRadiusSq) {
+            const dist = Math.sqrt(distSq);
+            const stepDist = Math.min(dist, magnetSpeedMps * dtSec);
+            drop.x += (mdx / dist) * stepDist;
+            drop.y += (mdy / dist) * stepDist;
+            drop.vy = 0;
+            if (drop.x < ARENA_LEFT_WALL_X_M + SUPPLY_REST_RADIUS_M) {
+              drop.x = ARENA_LEFT_WALL_X_M + SUPPLY_REST_RADIUS_M;
+            } else if (drop.x > ARENA_RIGHT_WALL_X_M - SUPPLY_REST_RADIUS_M) {
+              drop.x = ARENA_RIGHT_WALL_X_M - SUPPLY_REST_RADIUS_M;
+            }
+            if (drop.y < ARENA_FLOOR_Y_M + SUPPLY_REST_RADIUS_M) {
+              drop.y = ARENA_FLOOR_Y_M + SUPPLY_REST_RADIUS_M;
+            }
+          }
+        }
         const dx = this._playerPosScratch.x - drop.x;
         const dy = this._playerPosScratch.y - drop.y;
         if (dx * dx + dy * dy <= pickupRadiusSq) {

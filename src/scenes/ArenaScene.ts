@@ -30,6 +30,7 @@ import {
   HEAD_RADIUS_M,
   LEG_HEIGHT_M,
   LEG_WIDTH_M,
+  MAX_ACTIVE_PROJECTILES,
   MAX_ACTIVE_SUPPLY_DROPS,
   MAX_DAMAGE_POPUPS,
   MAX_DEBRIS_ITEMS,
@@ -51,14 +52,18 @@ import { STRINGS } from '../config/strings';
 import { InputManager, InputState } from '../core/InputManager';
 import { ObjectPool } from '../core/ObjectPool';
 import {
+  type CombatSpecialEvent,
   CorpseFreezeSnapshot,
   DamageEvent,
   HazardEvent,
   ImpactEvent,
   KillEvent,
+  type LightningArcEvent,
   PhysicsWorld,
+  type ProjectileState,
 } from '../core/PhysicsWorld';
 import { RagdollFighter } from '../core/RagdollFactory';
+import type { UpgradeCardId } from '../gameplay/UpgradeSystem';
 import type {
   BossInfoSnapshot,
   RunState,
@@ -66,6 +71,7 @@ import type {
   SupplyEvent,
 } from '../gameplay/WaveTypes';
 import { STARTER_WEAPONS, WEAPON_SLOT_ORDER } from '../gameplay/WeaponSystem';
+import { DraftModal } from '../ui/DraftModal';
 
 const HUD_UPDATE_INTERVAL_MS = 100;
 const SHAKE_DECAY_PER_SEC = 14;
@@ -76,6 +82,19 @@ const POPUP_NORMAL_LIFE_SEC = 0.55;
 const POPUP_CRIT_LIFE_SEC = 0.75;
 const STRESS_VFX_INTERVAL_SEC = 0.22;
 const CORPSE_TEX_SIZE_PX = 32;
+const MAX_LIGHTNING_VISUALS = 16;
+const MAX_SHOCKWAVE_RINGS = 16;
+const LIGHTNING_ARC_LIFE_SEC = 0.16;
+const LIGHTNING_OUTER_STROKE = {
+  color: PALETTE.PLAYER_PRIMARY,
+  width: 5,
+  alpha: 0.78,
+};
+const LIGHTNING_INNER_STROKE = {
+  color: PALETTE.PLAYER_OUTLINE,
+  width: 2,
+  alpha: 1,
+};
 
 export interface CombatSceneRenderState {
   wave: number;
@@ -98,6 +117,17 @@ export interface CombatSceneRenderState {
   corpseFreezeCount?: number;
   isWave10Stress?: boolean;
   slowMoActive?: boolean;
+  activeProjectiles?: readonly ProjectileState[];
+  lightningArcs?: readonly LightningArcEvent[];
+  lightningArcCount?: number;
+  specialEvents?: readonly CombatSpecialEvent[];
+  specialEventCount?: number;
+  kineticShieldReady?: boolean;
+  playerStunned?: boolean;
+  weaponScaleMult?: number;
+  draftOfferedCards?: readonly UpgradeCardId[];
+  draftRerollsRemaining?: number;
+  runGold?: number;
 }
 
 interface FighterVisual {
@@ -175,6 +205,27 @@ interface WeaponPillVisual {
   label: Text;
 }
 
+interface ProjectileVisualSlot {
+  container: Container;
+  slash: Graphics;
+  fireball: Graphics;
+}
+
+interface LightningArcVisualSlot {
+  graphic: Graphics;
+  lifeSec: number;
+  maxLifeSec: number;
+}
+
+interface ShockwaveRingSlot {
+  graphic: Graphics;
+  lifeSec: number;
+  maxLifeSec: number;
+  startScale: number;
+  endScale: number;
+  startAlpha: number;
+}
+
 interface HitRect {
   x: number;
   y: number;
@@ -214,9 +265,21 @@ export class ArenaScene {
   private readonly hazardLayer = new Container();
   private readonly corpseLayer = new Container();
   private readonly fightersLayer = new Container();
+  private readonly combatVfxLayer = new Container();
   private readonly debrisLayer = new Container();
   private readonly damagePopupLayer = new Container();
   private readonly uiLayer = new Container();
+
+  private readonly _draftModal = new DraftModal();
+  private readonly projectileVisuals: ProjectileVisualSlot[] = [];
+  private readonly lightningArcVisuals: LightningArcVisualSlot[] = [];
+  private lightningArcCursor = 0;
+  private readonly shockwaveRingVisuals: ShockwaveRingSlot[] = [];
+  private shockwaveRingCursor = 0;
+  private readonly shieldRingGraphic = new Graphics();
+  private readonly stunStarsContainer = new Container();
+  private readonly stunStarItems: Graphics[] = [];
+  private vfxElapsedSec = 0;
 
   private readonly arenaGraphics = new Graphics();
   private readonly spikePitGraphics = new Graphics();
@@ -321,6 +384,7 @@ export class ArenaScene {
   private stressEnemyCursor = 0;
   private shardColorCursor = 0;
   private displayedWeaponId: WeaponId = 'knight_sword';
+  private displayedWeaponScaleMult = 1;
   private offsetX = 0;
   private offsetY = 0;
   private scalePxPerMeter = PIXELS_PER_METER;
@@ -360,6 +424,33 @@ export class ArenaScene {
 
   get activeDebrisCount(): number {
     return this.debrisPool?.activeCount ?? 0;
+  }
+
+  get draftModal(): DraftModal {
+    return this._draftModal;
+  }
+
+  setDraftCallbacks(
+    onPick: (slotIndex: number) => void,
+    onReroll: () => void,
+  ): void {
+    this._draftModal.setCallbacks(onPick, onReroll);
+  }
+
+  showDraftModal(
+    offeredCards: readonly UpgradeCardId[],
+    getStackCount: (id: UpgradeCardId) => number,
+    rerollsRemaining: number,
+  ): void {
+    this._draftModal.show(offeredCards, getStackCount, rerollsRemaining);
+  }
+
+  hideDraftModal(): void {
+    this._draftModal.hide();
+  }
+
+  isDraftModalVisible(): boolean {
+    return this._draftModal.visible;
   }
 
   private readonly handleResize = (): void => {
@@ -438,6 +529,7 @@ export class ArenaScene {
     this.worldContainer.addChild(this.hazardLayer);
     this.worldContainer.addChild(this.corpseLayer);
     this.worldContainer.addChild(this.fightersLayer);
+    this.worldContainer.addChild(this.combatVfxLayer);
     this.worldContainer.addChild(this.debrisLayer);
 
     this.buildArenaGraphics();
@@ -448,6 +540,7 @@ export class ArenaScene {
       this.buildSupplyDropVisuals();
     }
 
+    this.buildCombatVfxSystem();
     this.buildParticleSystem();
     this.worldContainer.addChild(this.damagePopupLayer);
     this.buildDebrisSystem();
@@ -462,6 +555,7 @@ export class ArenaScene {
 
     this.uiLayer.addChild(this.joystickRing);
     this.uiLayer.addChild(this.joystickKnob);
+    this.uiLayer.addChild(this._draftModal.container);
 
     this.inputManager.setUiHitTest((clientX: number, clientY: number): boolean =>
       this.hitTestHudControls(clientX, clientY),
@@ -488,6 +582,9 @@ export class ArenaScene {
   private hitTestHudControls(clientX: number, clientY: number): boolean {
     if (!this.initialized || this.destroyed) {
       return false;
+    }
+    if (this._draftModal.hitTest(clientX, clientY)) {
+      return true;
     }
     const rect = this.app.canvas.getBoundingClientRect();
     const localX = clientX - rect.left;
@@ -715,6 +812,101 @@ export class ArenaScene {
       this.hazardLayer.addChild(container);
       this.supplyDropVisuals.push({ container, apple, bomb });
     }
+  }
+
+  private buildCombatVfxSystem(): void {
+    // 1. Pre-allocated pooled projectile visuals (zero alloc in render)
+    for (let i = 0; i < MAX_ACTIVE_PROJECTILES; i++) {
+      const container = new Container();
+      container.visible = false;
+
+      const slash = new Graphics()
+        .moveTo(-10, -16)
+        .quadraticCurveTo(18, 0, -10, 16)
+        .quadraticCurveTo(4, 0, -10, -16)
+        .closePath()
+        .fill({ color: PALETTE.PLAYER_PRIMARY, alpha: 0.9 })
+        .stroke({ color: PALETTE.PLAYER_ACCENT, width: 2.5 });
+      slash.visible = false;
+
+      const fireball = new Graphics()
+        .circle(0, 0, 14)
+        .fill({ color: 0xff9100, alpha: 0.45 })
+        .circle(0, 0, 9.5)
+        .fill(0xffab40)
+        .circle(2, 0, 5)
+        .fill(PALETTE.SPARK_COLOR);
+      fireball.visible = false;
+
+      container.addChild(slash);
+      container.addChild(fireball);
+      this.combatVfxLayer.addChild(container);
+      this.projectileVisuals.push({ container, slash, fireball });
+    }
+
+    // 2. Pre-allocated lightning arc graphics
+    for (let i = 0; i < MAX_LIGHTNING_VISUALS; i++) {
+      const graphic = new Graphics();
+      graphic.visible = false;
+      this.combatVfxLayer.addChild(graphic);
+      this.lightningArcVisuals.push({
+        graphic,
+        lifeSec: 0,
+        maxLifeSec: LIGHTNING_ARC_LIFE_SEC,
+      });
+    }
+
+    // 3. Pre-allocated shockwave / telegraph ring graphics (100px unit radius)
+    for (let i = 0; i < MAX_SHOCKWAVE_RINGS; i++) {
+      const graphic = new Graphics()
+        .circle(0, 0, 100)
+        .stroke({ color: 0xffffff, width: 4 });
+      graphic.visible = false;
+      this.combatVfxLayer.addChild(graphic);
+      this.shockwaveRingVisuals.push({
+        graphic,
+        lifeSec: 0,
+        maxLifeSec: 0.35,
+        startScale: 0.2,
+        endScale: 1,
+        startAlpha: 0.9,
+      });
+    }
+
+    // 4. Player Kinetic Shield aura ring
+    this.shieldRingGraphic
+      .circle(0, 0, 36)
+      .fill({ color: PALETTE.PLAYER_PRIMARY, alpha: 0.1 })
+      .stroke({ color: PALETTE.PLAYER_PRIMARY, width: 3, alpha: 0.85 });
+    this.shieldRingGraphic.visible = false;
+    this.combatVfxLayer.addChild(this.shieldRingGraphic);
+
+    // 5. Rotating geometric stun stars (PEGI 12, zero red)
+    this.stunStarsContainer.visible = false;
+    const spikes = 5;
+    const outerR = 6.5;
+    const innerR = 3;
+    for (let s = 0; s < 3; s++) {
+      const star = new Graphics();
+      for (let k = 0; k < spikes * 2; k++) {
+        const r = k % 2 === 0 ? outerR : innerR;
+        const a = (k * Math.PI) / spikes - Math.PI * 0.5;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (k === 0) {
+          star.moveTo(px, py);
+        } else {
+          star.lineTo(px, py);
+        }
+      }
+      star
+        .closePath()
+        .fill(s % 2 === 0 ? PALETTE.PLAYER_ACCENT : PALETTE.PLAYER_PRIMARY)
+        .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 1.5 });
+      this.stunStarItems.push(star);
+      this.stunStarsContainer.addChild(star);
+    }
+    this.combatVfxLayer.addChild(this.stunStarsContainer);
   }
 
   private buildParticleSystem(): void {
@@ -1083,7 +1275,8 @@ export class ArenaScene {
     v.leftLeg.scale.set(ratio);
     v.rightLeg.scale.set(ratio);
     if (v.weapon !== null) {
-      v.weapon.scale.set(ratio);
+      const weaponMult = v.fighter.isPlayer ? this.displayedWeaponScaleMult : 1;
+      v.weapon.scale.set(ratio * weaponMult);
     }
     if (v.overheadMarker !== null) {
       v.overheadMarker.scale.set(ratio);
@@ -1274,6 +1467,44 @@ export class ArenaScene {
       head.circle(0, 0, headR * 0.35).fill(accent);
     }
 
+    // Week 5: Visible armor plating on Wave 5 boss_golem (torso chest plate, shoulder pauldrons & brow guard)
+    if (fighter.archetype === 'boss_golem') {
+      const armorFill = 0x546e7a;
+      const armorTrim = 0xcfd8dc;
+      torso
+        .roundRect(
+          -torsoW * 0.42,
+          -torsoH * 0.44,
+          torsoW * 0.84,
+          torsoH * 0.54,
+          5 * s,
+        )
+        .fill(armorFill)
+        .stroke({ color: armorTrim, width: 2.5 })
+        .roundRect(
+          -torsoW * 0.22,
+          -torsoH * 0.28,
+          torsoW * 0.44,
+          torsoH * 0.22,
+          3 * s,
+        )
+        .fill(PALETTE.PLAYER_ACCENT);
+
+      leftArm
+        .roundRect(-armW * 0.82, -armH * 0.56, armW * 1.64, armH * 0.36, 5 * s)
+        .fill(armorFill)
+        .stroke({ color: armorTrim, width: 2.5 });
+      rightArm
+        .roundRect(-armW * 0.82, -armH * 0.56, armW * 1.64, armH * 0.36, 5 * s)
+        .fill(armorFill)
+        .stroke({ color: armorTrim, width: 2.5 });
+
+      head
+        .roundRect(-headR * 0.92, -headR * 0.88, headR * 1.84, headR * 0.52, 4 * s)
+        .fill(armorFill)
+        .stroke({ color: armorTrim, width: 2.5 });
+    }
+
     let weapon: Graphics | null = null;
     if (fighter.weaponBody !== null) {
       weapon = this.buildWeaponGraphic(this.displayedWeaponId);
@@ -1312,7 +1543,7 @@ export class ArenaScene {
 
     if (playerVisual.fighter.weaponBody !== null) {
       const nextWeapon = this.buildWeaponGraphic(weaponId);
-      nextWeapon.scale.set(this.scaleRatio);
+      nextWeapon.scale.set(this.scaleRatio * this.displayedWeaponScaleMult);
       playerVisual.weapon = nextWeapon;
       const rightArmIdx = this.fightersLayer.children.indexOf(playerVisual.rightArm);
       if (rightArmIdx >= 0) {
@@ -1502,6 +1733,9 @@ export class ArenaScene {
       label.anchor.set(0.5, 0.5);
 
       container.on('pointerdown', () => {
+        if (this._draftModal.visible) {
+          return;
+        }
         this.handleFirstGesture();
         if (weaponId === this.displayedWeaponId) {
           this.audioController?.playSfx('ui_click');
@@ -1618,6 +1852,9 @@ export class ArenaScene {
     });
     this.restartButtonText.anchor.set(0.5, 0.5);
     this.restartButtonContainer.on('pointerdown', () => {
+      if (this._draftModal.visible) {
+        return;
+      }
       this.handleFirstGesture();
       this.audioController?.playSfx('ui_click');
       this.inputManager?.queueReset();
@@ -1683,6 +1920,7 @@ export class ArenaScene {
     this.layoutCombatHud(padX, padY);
     this.fitLeftHudTextsToMuteBoundary(padX);
     this.layoutBottomHudTexts(padX, padY);
+    this._draftModal.layout(this.viewportWidth, this.viewportHeight);
   }
 
   private fitTextToMaxWidth(text: Text, maxWidth: number): void {
@@ -1917,7 +2155,25 @@ export class ArenaScene {
   resetEffects(): void {
     this.shakeIntensityPx = 0;
     this.stressVfxTimerSec = 0;
+    this.vfxElapsedSec = 0;
+    this.displayedWeaponScaleMult = 1;
     this.worldContainer.position.set(0, 0);
+
+    this._draftModal.hide();
+
+    for (let i = 0; i < this.projectileVisuals.length; i++) {
+      this.projectileVisuals[i].container.visible = false;
+    }
+    for (let i = 0; i < this.lightningArcVisuals.length; i++) {
+      this.lightningArcVisuals[i].graphic.visible = false;
+      this.lightningArcVisuals[i].lifeSec = 0;
+    }
+    for (let i = 0; i < this.shockwaveRingVisuals.length; i++) {
+      this.shockwaveRingVisuals[i].graphic.visible = false;
+      this.shockwaveRingVisuals[i].lifeSec = 0;
+    }
+    this.shieldRingGraphic.visible = false;
+    this.stunStarsContainer.visible = false;
 
     this.activeParticles.length = 0;
     this.particlePool?.releaseAll();
@@ -1937,6 +2193,10 @@ export class ArenaScene {
         this.destroyFighterVisualAt(i);
       } else {
         this.setFighterVisualAlpha(v, 1);
+        this.setFighterVisualTint(v, 0xffffff);
+        if (v.weapon !== null && v.fighter.isPlayer) {
+          v.weapon.scale.set(this.scaleRatio);
+        }
         if (v.overheadMarker !== null) {
           v.overheadMarker.visible = true;
         }
@@ -1988,6 +2248,18 @@ export class ArenaScene {
     }
   }
 
+  private setFighterVisualTint(v: FighterVisual, tint: number): void {
+    if (v.torso.tint === tint) {
+      return;
+    }
+    v.torso.tint = tint;
+    v.head.tint = tint;
+    v.leftArm.tint = tint;
+    v.rightArm.tint = tint;
+    v.leftLeg.tint = tint;
+    v.rightLeg.tint = tint;
+  }
+
   render(
     physics: PhysicsWorld,
     input: Readonly<InputState>,
@@ -2007,14 +2279,38 @@ export class ArenaScene {
       rawDeltaMs > 0
         ? Math.min(rawDeltaMs, 50) * 0.001
         : FIXED_DT_SEC;
+    this.vfxElapsedSec += dtSec;
 
-    // Sync dynamic enemies & weapon visuals
+    // Recycle off-screen pooled projectiles beyond viewport bounds + 100px margin
+    if (this.scalePxPerMeter > 0) {
+      const minX =
+        (-OFFSCREEN_RECYCLE_MARGIN_PX - this.offsetX) / this.scalePxPerMeter;
+      const maxX =
+        (this.viewportWidth + OFFSCREEN_RECYCLE_MARGIN_PX - this.offsetX) /
+        this.scalePxPerMeter;
+      const minY =
+        ARENA_HEIGHT_M -
+        (this.viewportHeight + OFFSCREEN_RECYCLE_MARGIN_PX - this.offsetY) /
+          this.scalePxPerMeter;
+      const maxY =
+        ARENA_HEIGHT_M -
+        (-OFFSCREEN_RECYCLE_MARGIN_PX - this.offsetY) / this.scalePxPerMeter;
+      physics.recycleOutOfBoundsProjectiles(minX, maxX, minY, maxY);
+    }
+
+    // Sync dynamic enemies & weapon visuals (including Giant Weapon scale)
     this.syncFighterVisuals(physics);
     const activeWeaponId =
       combatState !== undefined
         ? combatState.activeWeaponId
         : physics.getActiveWeaponId();
-    if (activeWeaponId !== this.displayedWeaponId) {
+    const targetWeaponScaleMult =
+      combatState?.weaponScaleMult ?? physics.weaponScaleMult;
+    if (
+      activeWeaponId !== this.displayedWeaponId ||
+      Math.abs(targetWeaponScaleMult - this.displayedWeaponScaleMult) > 1e-4
+    ) {
+      this.displayedWeaponScaleMult = targetWeaponScaleMult;
       this.rebuildPlayerWeaponVisual(activeWeaponId);
     }
 
@@ -2041,6 +2337,7 @@ export class ArenaScene {
           ? 0.45
           : 1 - (1 - CORPSE_FADE_ALPHA_START) * fadeFrac;
         this.setFighterVisualAlpha(v, fadeAlpha);
+        this.setFighterVisualTint(v, 0xffffff);
         if (v.overheadMarker !== null) {
           v.overheadMarker.visible = false;
         }
@@ -2052,6 +2349,18 @@ export class ArenaScene {
               : 1
             : 1;
         this.setFighterVisualAlpha(v, aliveAlpha);
+
+        // 0.5s boss telegraph color flash (~12Hz amber/gold warning)
+        if (
+          !f.isPlayer &&
+          (f.archetype === 'boss_golem' || f.archetype === 'boss_dragon') &&
+          f.bossActionState === 'telegraph'
+        ) {
+          const flashOn = Math.floor(f.bossActionTimerSec * 24) % 2 === 0;
+          this.setFighterVisualTint(v, flashOn ? 0xffd54f : 0xff7043);
+        } else {
+          this.setFighterVisualTint(v, 0xffffff);
+        }
 
         if (v.overheadMarker !== null) {
           v.overheadMarker.visible = true;
@@ -2066,7 +2375,7 @@ export class ArenaScene {
       }
     }
 
-    // Sync combat hazards, supply drops, kills, damage popups & frozen corpses
+    // Sync combat hazards, supply drops, projectiles, shield/stun overlays, kills & popups
     if (this.isCombatMode) {
       for (
         let i = 0;
@@ -2075,6 +2384,11 @@ export class ArenaScene {
       ) {
         this.barrelGraphics[i].visible = !physics.barrels[i].exploded;
       }
+
+      const projectiles =
+        combatState?.activeProjectiles ?? physics.activeProjectiles;
+      this.syncProjectiles(projectiles);
+      this.syncPlayerStatusOverlays(physics, combatState);
 
       if (combatState !== undefined) {
         this.syncSupplyDrops(combatState.supplyDrops);
@@ -2132,12 +2446,17 @@ export class ArenaScene {
       this.emitWave10StressVfx(physics, dtSec);
     }
 
+    this.updateCombatVfxAnimations(dtSec);
     this.updateShakeAndParticles(dtSec);
     this.updateDebris(dtSec);
     this.updateDamagePopups(dtSec);
     this.updateFrozenCorpses(dtSec);
     this.updateTouchOverlay(input);
     this.updateHudThrottled(nowMs, physics, input, fps, combatState);
+
+    if (this._draftModal.visible) {
+      this._draftModal.update(dtSec);
+    }
 
     this.app.render();
   }
@@ -2148,7 +2467,9 @@ export class ArenaScene {
     }
     this.lastRenderTimeMs = performance.now();
     const dtSec = Math.min(Math.max(rawDeltaMs, 0), 100) * 0.001;
+    this.vfxElapsedSec += dtSec;
     this.updateBouncePadAnimations(dtSec);
+    this.updateCombatVfxAnimations(dtSec);
     this.updateShakeAndParticles(dtSec);
     this.updateDebris(dtSec);
     this.updateDamagePopups(dtSec);
@@ -2323,6 +2644,380 @@ export class ArenaScene {
     if (corpseFreezes !== undefined) {
       for (let i = 0; i < corpseFreezeCount; i++) {
         this.spawnFrozenCorpse(corpseFreezes[i]);
+      }
+    }
+
+    const arcCount = combatState.lightningArcCount ?? 0;
+    const arcs = combatState.lightningArcs;
+    if (arcs !== undefined) {
+      for (let i = 0; i < arcCount; i++) {
+        const arc = arcs[i];
+        this.spawnLightningArc(arc.fromX, arc.fromY, arc.toX, arc.toY);
+        this.spawnBurstVfx(
+          arc.toX,
+          arc.toY,
+          0.55,
+          PALETTE.PLAYER_PRIMARY,
+          PALETTE.PLAYER_OUTLINE,
+          false,
+        );
+      }
+    }
+
+    const specialCount = combatState.specialEventCount ?? 0;
+    const specials = combatState.specialEvents;
+    if (specials !== undefined) {
+      for (let i = 0; i < specialCount; i++) {
+        const ev = specials[i];
+        switch (ev.kind) {
+          case 'boss_telegraph':
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              Math.max(1.2, ev.radiusM),
+              0xffd54f,
+              0.42,
+              0.25,
+              0.85,
+            );
+            break;
+          case 'boss_slam':
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              ev.radiusM,
+              0xffab40,
+              0.38,
+              0.2,
+              0.95,
+            );
+            this.spawnBurstVfx(
+              ev.worldX,
+              ev.worldY,
+              1.6,
+              0xffab40,
+              PALETTE.SMOKE_COLOR,
+              true,
+            );
+            this.spawnArmorShards(ev.worldX, ev.worldY, 6, 1.35);
+            break;
+          case 'boss_roar':
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              ev.radiusM,
+              0xce93d8,
+              0.45,
+              0.15,
+              0.95,
+            );
+            this.shakeIntensityPx = Math.min(
+              MAX_SHAKE_PX,
+              this.shakeIntensityPx + 7,
+            );
+            break;
+          case 'boss_charge':
+            this.spawnBurstVfx(
+              ev.worldX,
+              ev.worldY,
+              0.95,
+              0xffab40,
+              PALETTE.SMOKE_COLOR,
+              false,
+            );
+            this.shakeIntensityPx = Math.min(
+              MAX_SHAKE_PX,
+              this.shakeIntensityPx + 5,
+            );
+            break;
+          case 'boss_fireball':
+            this.spawnBurstVfx(
+              ev.worldX,
+              ev.worldY,
+              0.75,
+              0xff9100,
+              PALETTE.SPARK_COLOR,
+              false,
+            );
+            break;
+          case 'revive_burst':
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              ev.radiusM,
+              PALETTE.PLAYER_PRIMARY,
+              0.48,
+              0.15,
+              1,
+            );
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              ev.radiusM * 0.72,
+              PALETTE.PLAYER_ACCENT,
+              0.36,
+              0.2,
+              0.95,
+            );
+            this.spawnBurstVfx(
+              ev.worldX,
+              ev.worldY,
+              1.7,
+              PALETTE.PLAYER_PRIMARY,
+              PALETTE.PLAYER_ACCENT,
+              true,
+            );
+            if (ev.amount > 0) {
+              this.spawnHealPopup(ev.worldX, ev.worldY, ev.amount);
+            }
+            break;
+          case 'explosive_kill':
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              ev.radiusM,
+              0xffab40,
+              0.34,
+              0.2,
+              0.9,
+            );
+            break;
+          case 'shield_block':
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              ev.radiusM,
+              PALETTE.PLAYER_PRIMARY,
+              0.32,
+              0.25,
+              0.95,
+            );
+            this.spawnBurstVfx(
+              ev.worldX,
+              ev.worldY,
+              1.05,
+              PALETTE.PLAYER_PRIMARY,
+              PALETTE.PLAYER_OUTLINE,
+              false,
+            );
+            break;
+          case 'shield_recharge':
+            this.spawnShockwaveRing(
+              ev.worldX,
+              ev.worldY,
+              1.4,
+              0x80deea,
+              0.28,
+              0.4,
+              0.8,
+            );
+            break;
+          case 'lifesteal_heal':
+            if (ev.amount > 0) {
+              this.spawnHealPopup(ev.worldX, ev.worldY, ev.amount);
+            }
+            break;
+          case 'player_stun':
+            this.spawnBurstVfx(
+              ev.worldX,
+              ev.worldY + 0.7,
+              0.7,
+              PALETTE.PLAYER_ACCENT,
+              PALETTE.PLAYER_PRIMARY,
+              false,
+            );
+            break;
+          default:
+            break;
+        }
+      }
+    }
+  }
+
+  private syncProjectiles(projectiles: readonly ProjectileState[]): void {
+    const count = Math.min(projectiles.length, this.projectileVisuals.length);
+    for (let i = 0; i < count; i++) {
+      const p = projectiles[i];
+      const slot = this.projectileVisuals[i];
+      if (!p.active) {
+        slot.container.visible = false;
+        continue;
+      }
+      const screenX = this.offsetX + p.x * this.scalePxPerMeter;
+      const screenY =
+        this.offsetY + (ARENA_HEIGHT_M - p.y) * this.scalePxPerMeter;
+      slot.container.visible = true;
+      slot.container.position.set(screenX, screenY);
+      slot.container.rotation = -Math.atan2(p.vy, p.vx);
+      slot.container.scale.set(this.scaleRatio);
+      slot.slash.visible = p.kind === 'slash';
+      slot.fireball.visible = p.kind === 'fireball';
+    }
+    for (let i = count; i < this.projectileVisuals.length; i++) {
+      this.projectileVisuals[i].container.visible = false;
+    }
+  }
+
+  private syncPlayerStatusOverlays(
+    physics: PhysicsWorld,
+    combatState?: CombatSceneRenderState,
+  ): void {
+    const player = physics.player;
+    if (player.dead || player.destroyed) {
+      this.shieldRingGraphic.visible = false;
+      this.stunStarsContainer.visible = false;
+      return;
+    }
+
+    const shieldReady =
+      combatState?.kineticShieldReady ?? physics.kineticShieldReady;
+    if (shieldReady) {
+      const torsoPos = player.bodies.torso.getPosition();
+      const pulse = 1 + 0.05 * Math.sin(this.vfxElapsedSec * 5);
+      this.shieldRingGraphic.visible = true;
+      this.shieldRingGraphic.position.set(
+        this.offsetX + torsoPos.x * this.scalePxPerMeter,
+        this.offsetY + (ARENA_HEIGHT_M - torsoPos.y) * this.scalePxPerMeter,
+      );
+      this.shieldRingGraphic.scale.set(this.scaleRatio * pulse);
+    } else {
+      this.shieldRingGraphic.visible = false;
+    }
+
+    const isStunned =
+      combatState?.playerStunned ?? player.stunTimerSec > 0;
+    if (isStunned) {
+      const headPos = player.bodies.head.getPosition();
+      this.stunStarsContainer.visible = true;
+      this.stunStarsContainer.position.set(
+        this.offsetX + headPos.x * this.scalePxPerMeter,
+        this.offsetY +
+          (ARENA_HEIGHT_M - headPos.y) * this.scalePxPerMeter -
+          28 * player.scale * this.scaleRatio,
+      );
+      this.stunStarsContainer.scale.set(this.scaleRatio);
+      const baseAngle = this.vfxElapsedSec * 5.2;
+      for (let s = 0; s < this.stunStarItems.length; s++) {
+        const star = this.stunStarItems[s];
+        const a = baseAngle + (s * Math.PI * 2) / this.stunStarItems.length;
+        star.position.set(Math.cos(a) * 18, Math.sin(a) * 6.5);
+        star.rotation = baseAngle + s;
+      }
+    } else {
+      this.stunStarsContainer.visible = false;
+    }
+  }
+
+  private spawnLightningArc(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+  ): void {
+    const slot =
+      this.lightningArcVisuals[this.lightningArcCursor % MAX_LIGHTNING_VISUALS];
+    this.lightningArcCursor =
+      (this.lightningArcCursor + 1) % MAX_LIGHTNING_VISUALS;
+
+    const x0 = this.offsetX + fromX * this.scalePxPerMeter;
+    const y0 = this.offsetY + (ARENA_HEIGHT_M - fromY) * this.scalePxPerMeter;
+    const x1 = this.offsetX + toX * this.scalePxPerMeter;
+    const y1 = this.offsetY + (ARENA_HEIGHT_M - toY) * this.scalePxPerMeter;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    const nx = len > 0.001 ? -dy / len : 0;
+    const ny = len > 0.001 ? dx / len : 1;
+    const jitter = Math.min(18 * this.scaleRatio, len * 0.22);
+
+    const g = slot.graphic;
+    g.clear();
+    const segments = 5;
+    for (let pass = 0; pass < 2; pass++) {
+      g.moveTo(x0, y0);
+      for (let s = 1; s < segments; s++) {
+        const t = s / segments;
+        const sign = (s % 2 === 0 ? 1 : -1) * (0.65 + ((s * 37) % 10) * 0.05);
+        g.lineTo(
+          x0 + dx * t + nx * jitter * sign,
+          y0 + dy * t + ny * jitter * sign,
+        );
+      }
+      g.lineTo(x1, y1);
+      g.stroke(pass === 0 ? LIGHTNING_OUTER_STROKE : LIGHTNING_INNER_STROKE);
+    }
+
+    g.visible = true;
+    g.alpha = 1;
+    slot.lifeSec = LIGHTNING_ARC_LIFE_SEC;
+    slot.maxLifeSec = LIGHTNING_ARC_LIFE_SEC;
+  }
+
+  private spawnShockwaveRing(
+    worldX: number,
+    worldY: number,
+    radiusM: number,
+    color: number,
+    durationSec: number,
+    startRatio: number,
+    startAlpha: number,
+  ): void {
+    const slot =
+      this.shockwaveRingVisuals[
+        this.shockwaveRingCursor % MAX_SHOCKWAVE_RINGS
+      ];
+    this.shockwaveRingCursor =
+      (this.shockwaveRingCursor + 1) % MAX_SHOCKWAVE_RINGS;
+
+    const screenX = this.offsetX + worldX * this.scalePxPerMeter;
+    const screenY =
+      this.offsetY + (ARENA_HEIGHT_M - worldY) * this.scalePxPerMeter;
+    const endScale = (radiusM * this.scalePxPerMeter) / 100;
+    const startScale = endScale * startRatio;
+
+    slot.graphic.position.set(screenX, screenY);
+    slot.graphic.tint = color;
+    slot.graphic.scale.set(startScale);
+    slot.graphic.alpha = startAlpha;
+    slot.graphic.visible = true;
+    slot.lifeSec = durationSec;
+    slot.maxLifeSec = durationSec;
+    slot.startScale = startScale;
+    slot.endScale = endScale;
+    slot.startAlpha = startAlpha;
+  }
+
+  private updateCombatVfxAnimations(dtSec: number): void {
+    for (let i = 0; i < this.lightningArcVisuals.length; i++) {
+      const slot = this.lightningArcVisuals[i];
+      if (slot.lifeSec <= 0) {
+        continue;
+      }
+      slot.lifeSec -= dtSec;
+      if (slot.lifeSec <= 0) {
+        slot.lifeSec = 0;
+        slot.graphic.visible = false;
+      } else {
+        slot.graphic.alpha = slot.lifeSec / slot.maxLifeSec;
+      }
+    }
+
+    for (let i = 0; i < this.shockwaveRingVisuals.length; i++) {
+      const slot = this.shockwaveRingVisuals[i];
+      if (slot.lifeSec <= 0) {
+        continue;
+      }
+      slot.lifeSec -= dtSec;
+      if (slot.lifeSec <= 0) {
+        slot.lifeSec = 0;
+        slot.graphic.visible = false;
+      } else {
+        const t = 1 - slot.lifeSec / slot.maxLifeSec;
+        const ease = 1 - Math.pow(1 - t, 2);
+        const scale =
+          slot.startScale + (slot.endScale - slot.startScale) * ease;
+        slot.graphic.scale.set(scale);
+        slot.graphic.alpha = slot.startAlpha * (1 - t);
       }
     }
   }
@@ -3192,6 +3887,8 @@ export class ArenaScene {
 
     this.activeFrozenCorpses.length = 0;
     this.frozenCorpsePool?.releaseAll();
+
+    this._draftModal.destroy();
 
     this.sparkTexture?.destroy(false);
     this.sparkTexture = null;

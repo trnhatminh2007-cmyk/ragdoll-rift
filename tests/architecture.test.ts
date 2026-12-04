@@ -274,6 +274,16 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
+  it('keeps Week 5 UpgradeSystem.ts free of pixi.js, howler, AudioManager, CrazyGames, and STRINGS references', () => {
+    const source = gameplayFiles['/src/gameplay/UpgradeSystem.ts'];
+    expect(source).toBeDefined();
+    expect(source).not.toMatch(/\bpixi(?:\.js|-filters)?\b/i);
+    expect(source).not.toMatch(/\bhowler\b/i);
+    expect(source).not.toMatch(/\bAudioManager\b/);
+    expect(source).not.toMatch(/\bCrazyGames\b/);
+    expect(source).not.toMatch(/\bSTRINGS\b/);
+  });
+
   it('enforces "strict": true in tsconfig.json and workers/tsconfig.json', () => {
     const appTsconfigRaw = rootConfigFiles['/tsconfig.json'];
     const workerTsconfigRaw = rootConfigFiles['/workers/tsconfig.json'];
@@ -376,11 +386,11 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('tracks Context.md §0 at WEEK 5 after Week 4 GO (not WEEK 6 yet)', () => {
+  it('tracks Context.md §0 at WEEK 6 after Week 5 GO (not WEEK 7 yet)', () => {
     const contextMd = rootConfigFiles['/Context.md'];
     expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 5\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 6\b/);
+    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 6\b/);
+    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 7\b/);
   });
 
   it('enforces Week 2 LOD cap (MAX_ACTIVE_RAGDOLLS === 10) and dual static platforms (ARENA_PLATFORMS.length === 2)', () => {

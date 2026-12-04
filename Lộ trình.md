@@ -44,7 +44,7 @@
 |---|---|---|---|---|---|---|
 | P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | ✅ Hoàn thành | 04/12/2026 | 04/12/2026 | Week 2 Gate GO PASS (`0.84 MB`, `60.06 FPS` 3 tiers, 36k-step PASS) |
 | P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | ✅ Hoàn thành | 04/12/2026 | 04/12/2026 | Week 4 done (`65/65` tests, `1.41 MiB`, `60.06 FPS` 3 tiers `?stress=wave10`, Howler audio + `1.5s` corpse freeze) |
-| P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | 🟨 Đang làm | 04/12/2026 | | Starting Week 5 |
+| P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | 🟨 Đang làm | 04/12/2026 | | Week 5 done (`16` cards, `2` bosses, draft UI, `86/86` tests, `1.47 MiB`); starting Week 6 |
 | P4: Playtest 1 | 7 | Blind test 6–8 người | ⬜ | | | |
 | P5: Meta + Accessibility + SDK | 8–9 | Shop + Telemetry + CrazyManager | ⬜ | | | |
 | P6: Playtest 2 + QA + Submit | 10 | Blind test 2 + Basic Launch | ⬜ | | | |
@@ -352,40 +352,40 @@
 ## WEEK 5 — Roguelite Core
 
 ### 📅 Day 1–2 (Thứ 2–3): 16 Upgrade Cards
-- [ ] Implement 16 thẻ (theo `BALANCE.md`):
+- [x] Implement 16 thẻ (theo `BALANCE.md`):
   - **Offense (6):** Giant Weapon, Split Strike, Crit Lifesteal, Chain Lightning, Crit Rate +15%, Explosive Kills
   - **Defense (5):** Kinetic Shield, Max HP +30%, HP Regen, Damage Reduction, Revive (1/vòng)
   - **Utility (5):** Low Gravity, Extra Jump, Cooldown -20%, Magnet, XP +50%
-- [ ] `UpgradeSystem.ts`: Draft 1-of-3 sau mỗi 2 waves
-- [ ] Stackable: Thẻ có thể cộng dồn tối đa 3 lần
-- [ ] Pity system: Nếu 3 lần liền không có Defense → lần 4 chắc chắn có
+- [x] `UpgradeSystem.ts`: Draft 1-of-3 sau mỗi 2 waves *(`DRAFT_TRIGGER_WAVES = [2,4,6,8]`)*
+- [x] Stackable: Thẻ có thể cộng dồn tối đa 3 lần *(`MAX_CARD_STACKS = 3`)*
+- [x] Pity system: Nếu 3 lần liền không có Defense → lần 4 chắc chắn có *(`DEFENSE_PITY_THRESHOLD = 3`)*
 
 ### 📅 Day 3–4 (Thứ 4–5): Draft UI
-- [ ] `DraftModal.ts`: Hiện 3 thẻ, click chọn
-- [ ] Rewarded Reroll button (max 1/draft)
-- [ ] Animation: Thẻ bay vào, hover effect
-- [ ] **Check:** Chơi 3 run liên tục, draft hoạt động đúng
+- [x] `DraftModal.ts`: Hiện 3 thẻ, click chọn *(`src/ui/DraftModal.ts` + wired in `ArenaScene.ts`/`main.ts`)*
+- [x] Rewarded Reroll button (max 1/draft) *(`MAX_REROLLS_PER_DRAFT = 1`, dev grants immediately)*
+- [x] Animation: Thẻ bay vào, hover effect
+- [x] **Check:** Chơi 3 run liên tục, draft hoạt động đúng *(`tests/week5-draft-ui.test.ts` + 5-run balance sim + live preview draft after Wave 2)*
 
 ### 📅 Day 5–6 (Thứ 6–7): Mini-Bosses
-- [ ] **Boss Wave 5:** Golem lớn
-  - HP 500, mass ×5, armor plating
+- [x] **Boss Wave 5:** Golem lớn
+  - HP 500, mass ×5, armor plating *(`ROGUELITE_BOSS_HP.boss_golem = 500`, `massScale = 5.0`)*
   - Attack: Slam (AoE damage), Charge (đẩy ragdoll)
-  - Telegraph: Đổi màu 0.5s trước khi attack
-- [ ] **Boss Wave 10:** Dragon mini
-  - HP 1500, bay được
-  - Attack: Fireball, Dive, Roar (stun player)
-- [ ] **Check:** Đánh bại cả 2 boss không lỗi
+  - Telegraph: Đổi màu 0.5s trước khi attack *(`BOSS_TELEGRAPH_DURATION_SEC = 0.5`)*
+- [x] **Boss Wave 10:** Dragon mini
+  - HP 1500, bay được *(`ROGUELITE_BOSS_HP.boss_dragon = 1500`)*
+  - Attack: Fireball, Dive, Roar (stun player) *(pooled fireballs; Roar stun `0.8s`)*
+- [x] **Check:** Đánh bại cả 2 boss không lỗi *(`tests/week5-bosses.test.ts`, 0 timeouts)*
 
 ### 📅 Day 7 (CN): Balance Boss
-- [ ] Tune HP, damage, telegraph time
-- [ ] Test 5 lần đánh boss, ghi lại win rate
-- [ ] Cập nhật `BALANCE.md`
+- [x] Tune HP, damage, telegraph time
+- [x] Test 5 lần đánh boss, ghi lại win rate *(`tests/week5-balance-sim.test.ts`: `2/5 = 40%`, trong band `40%–80%`)*
+- [x] Cập nhật `BALANCE.md` *(`§7` cards, `§8` bosses + 5-run table)*
 
 ### ✅ WEEK 5 DELIVERABLES
-- [ ] 16 thẻ hoạt động + stackable
-- [ ] Draft UI hoàn chỉnh
-- [ ] 2 mini-boss có mechanic riêng
-- [ ] `BALANCE.md` cập nhật
+- [x] 16 thẻ hoạt động + stackable
+- [x] Draft UI hoàn chỉnh
+- [x] 2 mini-boss có mechanic riêng
+- [x] `BALANCE.md` cập nhật
 
 ---
 

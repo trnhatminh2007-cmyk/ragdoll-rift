@@ -13,14 +13,17 @@ import { FixedTimestep } from './core/FixedTimestep';
 import { createEmptyInputState, InputManager } from './core/InputManager';
 import {
   ArenaMode,
+  type CombatSpecialEvent,
   CorpseFreezeSnapshot,
   DamageEvent,
   HazardEvent,
   ImpactEvent,
   KillEvent,
+  type LightningArcEvent,
   PhysicsWorld,
   PhysicsWorldOptions,
 } from './core/PhysicsWorld';
+import { UpgradeSystem } from './gameplay/UpgradeSystem';
 import { TOTAL_WAVES, WaveManager } from './gameplay/WaveManager';
 import type {
   BossInfoSnapshot,
@@ -55,6 +58,10 @@ export interface WobbleDebugState {
   activeDebris: number;
   audioMuted: boolean;
   audioUnlocked: boolean;
+  draftOpen?: boolean;
+  activeUpgrades?: number;
+  activeProjectiles?: number;
+  runGold?: number;
 }
 
 declare global {
@@ -75,6 +82,8 @@ const SUPPLY_BUFFER_CAPACITY = 16 * 4;
 const KILL_BUFFER_CAPACITY = MAX_ACTIVE_RAGDOLLS * 4;
 const DAMAGE_BUFFER_CAPACITY = 32 * 4;
 const CORPSE_FREEZE_BUFFER_CAPACITY = MAX_ACTIVE_RAGDOLLS * 4;
+const LIGHTNING_ARC_BUFFER_CAPACITY = 16 * 4;
+const SPECIAL_EVENT_BUFFER_CAPACITY = 32 * 4;
 
 const HIT_SFX_CRIT_OPTIONS: AudioPlayOptions = { rate: 0.85 };
 const HIT_SFX_NORMAL_OPTIONS: AudioPlayOptions = { rate: 1.05 };
@@ -154,7 +163,11 @@ async function bootstrap(): Promise<void> {
   const isCombatMode = physicsWorld.arenaMode === 'combat';
 
   const weaponSystem = new WeaponSystem();
-  const waveManager = new WaveManager();
+  const upgradeSystem = new UpgradeSystem();
+  const waveManager = new WaveManager({
+    upgradeSystem,
+    enableRoguelite: !isWave10Stress,
+  });
   if (isCombatMode) {
     physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
     if (isWave10Stress) {
@@ -277,6 +290,73 @@ async function bootstrap(): Promise<void> {
     maxHp: 0,
   };
 
+  const lightningArcBuffer: LightningArcEvent[] = [];
+  for (let i = 0; i < LIGHTNING_ARC_BUFFER_CAPACITY; i++) {
+    lightningArcBuffer.push({
+      fromX: 0,
+      fromY: 0,
+      toX: 0,
+      toY: 0,
+    });
+  }
+
+  const specialEventBuffer: CombatSpecialEvent[] = [];
+  for (let i = 0; i < SPECIAL_EVENT_BUFFER_CAPACITY; i++) {
+    specialEventBuffer.push({
+      kind: 'boss_telegraph',
+      worldX: 0,
+      worldY: 0,
+      radiusM: 0,
+      amount: 0,
+      fighterId: 0,
+    });
+  }
+
+  const getCardStackCount = (id: Parameters<typeof upgradeSystem.getStackCount>[0]): number =>
+    upgradeSystem.getStackCount(id);
+
+  const drainBufferedInputs = (): void => {
+    inputManager.pollInput(inputState);
+    inputManager.consumeResetPressed();
+    inputState.moveX = 0;
+    inputState.jumpPressed = false;
+    inputState.resetPressed = false;
+    inputState.swingTriggered = false;
+    inputState.aimActive = false;
+    inputState.weaponSlotPressed = 0;
+  };
+
+  arenaScene.setDraftCallbacks(
+    (slotIndex: number) => {
+      if (!isCombatMode || waveManager.runState !== 'drafting') {
+        return;
+      }
+      const picked = waveManager.confirmDraftPick(slotIndex, physicsWorld);
+      if (picked === null) {
+        return;
+      }
+      audioManager.playSfx('pickup');
+      arenaScene.hideDraftModal();
+      drainBufferedInputs();
+      fixedTimestep.reset();
+    },
+    () => {
+      if (!isCombatMode || waveManager.runState !== 'drafting') {
+        return;
+      }
+      upgradeSystem.requestReroll((rerolled) => {
+        if (rerolled) {
+          audioManager.playSfx('ui_click');
+          arenaScene.showDraftModal(
+            upgradeSystem.getOfferedCards(),
+            getCardStackCount,
+            upgradeSystem.getRerollsRemaining(),
+          );
+        }
+      });
+    },
+  );
+
   const combatRenderState: CombatSceneRenderState = {
     wave: waveManager.currentWave,
     totalWaves: TOTAL_WAVES,
@@ -298,6 +378,17 @@ async function bootstrap(): Promise<void> {
     corpseFreezeCount: 0,
     isWave10Stress,
     slowMoActive: false,
+    activeProjectiles: physicsWorld.activeProjectiles,
+    lightningArcs: lightningArcBuffer,
+    lightningArcCount: 0,
+    specialEvents: specialEventBuffer,
+    specialEventCount: 0,
+    kineticShieldReady: physicsWorld.kineticShieldReady,
+    playerStunned: physicsWorld.player.stunTimerSec > 0,
+    weaponScaleMult: physicsWorld.weaponScaleMult,
+    draftOfferedCards: upgradeSystem.getOfferedCards(),
+    draftRerollsRemaining: upgradeSystem.getRerollsRemaining(),
+    runGold: waveManager.runGold,
   };
 
   let bufferedImpactCount = 0;
@@ -306,6 +397,8 @@ async function bootstrap(): Promise<void> {
   let bufferedKillCount = 0;
   let bufferedDamageCount = 0;
   let bufferedCorpseFreezeCount = 0;
+  let bufferedLightningArcCount = 0;
+  let bufferedSpecialEventCount = 0;
   let totalFixedSteps = 0;
   let smoothedFps = 60;
   let fpsFrameCount = 0;
@@ -340,6 +433,10 @@ async function bootstrap(): Promise<void> {
     activeDebris: arenaScene.activeDebrisCount,
     audioMuted: audioManager.isMuted,
     audioUnlocked: audioManager.isUnlocked,
+    draftOpen: false,
+    activeUpgrades: upgradeSystem.getTotalStacksTaken(),
+    activeProjectiles: physicsWorld.activeProjectiles.length,
+    runGold: waveManager.runGold,
   };
   window.__WOBBLE_STATE__ = debugState;
 
@@ -361,9 +458,23 @@ async function bootstrap(): Promise<void> {
     combatRenderState.corpseFreezeCount = bufferedCorpseFreezeCount;
     combatRenderState.isWave10Stress = isWave10Stress;
     combatRenderState.slowMoActive = fixedTimestep.isSlowMoActive;
+    combatRenderState.activeProjectiles = physicsWorld.activeProjectiles;
+    combatRenderState.lightningArcCount = bufferedLightningArcCount;
+    combatRenderState.specialEventCount = bufferedSpecialEventCount;
+    combatRenderState.kineticShieldReady = physicsWorld.kineticShieldReady;
+    combatRenderState.playerStunned = physicsWorld.player.stunTimerSec > 0;
+    combatRenderState.weaponScaleMult = physicsWorld.weaponScaleMult;
+    combatRenderState.draftOfferedCards = upgradeSystem.getOfferedCards();
+    combatRenderState.draftRerollsRemaining = upgradeSystem.getRerollsRemaining();
+    combatRenderState.runGold = waveManager.runGold;
   };
 
   const onFixedStep = (dtSec: number): number => {
+    if (isCombatMode && waveManager.runState === 'drafting') {
+      drainBufferedInputs();
+      return 0;
+    }
+
     inputManager.pollInput(inputState);
 
     if (isCombatMode && inputState.weaponSlotPressed !== 0) {
@@ -515,6 +626,36 @@ async function bootstrap(): Promise<void> {
       bufferedCorpseFreezeCount += 1;
     }
 
+    const arcCount = stepOut.lightningArcCount;
+    for (let i = 0; i < arcCount; i++) {
+      if (bufferedLightningArcCount >= LIGHTNING_ARC_BUFFER_CAPACITY) {
+        break;
+      }
+      const src = stepOut.lightningArcs[i];
+      const dst = lightningArcBuffer[bufferedLightningArcCount];
+      dst.fromX = src.fromX;
+      dst.fromY = src.fromY;
+      dst.toX = src.toX;
+      dst.toY = src.toY;
+      bufferedLightningArcCount += 1;
+    }
+
+    const specialCount = stepOut.specialEventCount;
+    for (let i = 0; i < specialCount; i++) {
+      if (bufferedSpecialEventCount >= SPECIAL_EVENT_BUFFER_CAPACITY) {
+        break;
+      }
+      const src = stepOut.specialEvents[i];
+      const dst = specialEventBuffer[bufferedSpecialEventCount];
+      dst.kind = src.kind;
+      dst.worldX = src.worldX;
+      dst.worldY = src.worldY;
+      dst.radiusM = src.radiusM;
+      dst.amount = src.amount;
+      dst.fighterId = src.fighterId;
+      bufferedSpecialEventCount += 1;
+    }
+
     if (stepOut.bossKilledThisStep && !isWave10Stress) {
       fixedTimestep.triggerSlowMo(
         BOSS_KILL_SLOW_MO_DURATION_SEC,
@@ -588,30 +729,66 @@ async function bootstrap(): Promise<void> {
     bufferedKillCount = 0;
     bufferedDamageCount = 0;
     bufferedCorpseFreezeCount = 0;
+    bufferedLightningArcCount = 0;
+    bufferedSpecialEventCount = 0;
     hitStopRenderedThisFrame = false;
 
-    if (inputManager.consumeResetPressed()) {
-      bufferedImpactCount = 0;
-      bufferedHazardCount = 0;
-      bufferedSupplyCount = 0;
-      bufferedKillCount = 0;
-      bufferedDamageCount = 0;
-      bufferedCorpseFreezeCount = 0;
-      physicsWorld.resetArena();
-      if (isCombatMode) {
-        weaponSystem.reset();
-        physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
-        if (isWave10Stress) {
-          waveManager.startWave10Stress(physicsWorld);
-        } else {
-          waveManager.startRun();
-        }
-      }
-      fixedTimestep.reset();
-      arenaScene.resetEffects();
-    }
+    const isDraftingBeforeStep =
+      isCombatMode && waveManager.runState === 'drafting';
 
-    fixedTimestep.advance(rawDeltaMs, onFixedStep, onHitStopRender);
+    if (isDraftingBeforeStep) {
+      if (!arenaScene.isDraftModalVisible()) {
+        arenaScene.showDraftModal(
+          upgradeSystem.getOfferedCards(),
+          getCardStackCount,
+          upgradeSystem.getRerollsRemaining(),
+        );
+      }
+      drainBufferedInputs();
+      fixedTimestep.reset();
+    } else {
+      if (arenaScene.isDraftModalVisible()) {
+        arenaScene.hideDraftModal();
+      }
+
+      if (inputManager.consumeResetPressed()) {
+        bufferedImpactCount = 0;
+        bufferedHazardCount = 0;
+        bufferedSupplyCount = 0;
+        bufferedKillCount = 0;
+        bufferedDamageCount = 0;
+        bufferedCorpseFreezeCount = 0;
+        bufferedLightningArcCount = 0;
+        bufferedSpecialEventCount = 0;
+        physicsWorld.resetArena();
+        if (isCombatMode) {
+          weaponSystem.reset();
+          if (isWave10Stress) {
+            waveManager.startWave10Stress(physicsWorld);
+          } else {
+            waveManager.startRun();
+          }
+          physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
+        }
+        fixedTimestep.reset();
+        arenaScene.resetEffects();
+        arenaScene.hideDraftModal();
+      }
+
+      fixedTimestep.advance(rawDeltaMs, onFixedStep, onHitStopRender);
+
+      if (isCombatMode && waveManager.runState === 'drafting') {
+        if (!arenaScene.isDraftModalVisible()) {
+          arenaScene.showDraftModal(
+            upgradeSystem.getOfferedCards(),
+            getCardStackCount,
+            upgradeSystem.getRerollsRemaining(),
+          );
+        }
+        drainBufferedInputs();
+        fixedTimestep.reset();
+      }
+    }
 
     if (!hitStopRenderedThisFrame) {
       if (isCombatMode) {
@@ -667,6 +844,10 @@ async function bootstrap(): Promise<void> {
     debugState.activeDebris = arenaScene.activeDebrisCount;
     debugState.audioMuted = audioManager.isMuted;
     debugState.audioUnlocked = audioManager.isUnlocked;
+    debugState.draftOpen = isCombatMode && waveManager.runState === 'drafting';
+    debugState.activeUpgrades = upgradeSystem.getTotalStacksTaken();
+    debugState.activeProjectiles = physicsWorld.activeProjectiles.length;
+    debugState.runGold = waveManager.runGold;
 
     requestAnimationFrame(frameLoop);
   };

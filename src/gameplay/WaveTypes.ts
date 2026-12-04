@@ -1,6 +1,12 @@
 import type { EnemyArchetypeId } from '../config/constants';
+import type { UpgradeCardId, UpgradeModifiers } from './UpgradeSystem';
 
-export type RunState = 'playing' | 'wave_clear' | 'victory' | 'gameover';
+export type RunState =
+  | 'playing'
+  | 'wave_clear'
+  | 'drafting'
+  | 'victory'
+  | 'gameover';
 export type SupplyDropKind = 'healing_apple' | 'shockwave_bomb';
 export type SupplyEventKind = 'spawn' | 'heal_pickup' | 'shockwave_trigger';
 
@@ -55,4 +61,10 @@ export interface WaveWorldPort {
     damage: number,
     impulse: number,
   ): number;
+  applyUpgradeModifiers?(modifiers: Readonly<UpgradeModifiers>): void;
+  onUpgradeCardPicked?(
+    cardId: UpgradeCardId,
+    newStackCount: number,
+    modifiers: Readonly<UpgradeModifiers>,
+  ): void;
 }

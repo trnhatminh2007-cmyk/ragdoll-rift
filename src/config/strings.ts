@@ -40,4 +40,53 @@ export const STRINGS = {
   HUD_MUTE_OFF: 'Audio: ON [M]',
   HUD_STRESS_WAVE10_MODE: 'Wave 10 Stress (8 Enemies + Boss)',
   CRIT_POPUP_PREFIX: 'CRIT ',
+
+  // Week 5: Roguelite Draft Modal & 16 Upgrade Cards (EN-only ASCII)
+  DRAFT_TITLE: 'CHOOSE AN UPGRADE',
+  DRAFT_SUBTITLE: 'Pick 1 of 3 cards  |  Keys [1] [2] [3]',
+  DRAFT_PICK_HINT: 'Click / Tap or Press',
+  DRAFT_REROLL_BUTTON: 'Reroll Cards (1 Left)',
+  DRAFT_REROLL_USED: 'Reroll Used (0 Left)',
+  DRAFT_STACK_PREFIX: 'Stack ',
+  DRAFT_CATEGORY_OFFENSE: 'Offense',
+  DRAFT_CATEGORY_DEFENSE: 'Defense',
+  DRAFT_CATEGORY_UTILITY: 'Utility',
+
+  // Offense (6)
+  UPGRADE_NAME_GIANT_WEAPON: 'Giant Weapon',
+  UPGRADE_DESC_GIANT_WEAPON: '+45% weapon reach & knockback per stack.',
+  UPGRADE_NAME_SPLIT_STRIKE: 'Split Strike',
+  UPGRADE_DESC_SPLIT_STRIKE: 'Swings launch kinetic slash waves ahead.',
+  UPGRADE_NAME_CRIT_LIFESTEAL: 'Crit Lifesteal',
+  UPGRADE_DESC_CRIT_LIFESTEAL: 'Critical hits restore HP on enemy strike.',
+  UPGRADE_NAME_CHAIN_LIGHTNING: 'Chain Lightning',
+  UPGRADE_DESC_CHAIN_LIGHTNING: 'Weapon hits arc electric bolts to foes.',
+  UPGRADE_NAME_CRIT_RATE: 'Crit Rate +15%',
+  UPGRADE_DESC_CRIT_RATE: '+15% critical strike chance per stack.',
+  UPGRADE_NAME_EXPLOSIVE_KILLS: 'Explosive Kills',
+  UPGRADE_DESC_EXPLOSIVE_KILLS: 'Defeated enemies erupt in a radial blast.',
+
+  // Defense (5)
+  UPGRADE_NAME_KINETIC_SHIELD: 'Kinetic Shield',
+  UPGRADE_DESC_KINETIC_SHIELD: 'Blocks 1 incoming hit & reflects knockback.',
+  UPGRADE_NAME_MAX_HP: 'Max HP +30%',
+  UPGRADE_DESC_MAX_HP: '+30% Max HP & heal +30 HP immediately.',
+  UPGRADE_NAME_HP_REGEN: 'HP Regen',
+  UPGRADE_DESC_HP_REGEN: 'Regenerate +2 HP/sec during active combat.',
+  UPGRADE_NAME_DAMAGE_REDUCTION: 'Damage Reduction',
+  UPGRADE_DESC_DAMAGE_REDUCTION: '-15% incoming damage per stack (cap 60%).',
+  UPGRADE_NAME_REVIVE: 'Second Wind Revive',
+  UPGRADE_DESC_REVIVE: 'Revive once per run with a 6m shockwave.',
+
+  // Utility (5)
+  UPGRADE_NAME_LOW_GRAVITY: 'Low Gravity',
+  UPGRADE_DESC_LOW_GRAVITY: 'Reduces player gravity for higher leaps.',
+  UPGRADE_NAME_EXTRA_JUMP: 'Extra Jump',
+  UPGRADE_DESC_EXTRA_JUMP: 'Gain +1 mid-air jump per stack.',
+  UPGRADE_NAME_COOLDOWN_REDUCTION: 'Cooldown -20%',
+  UPGRADE_DESC_COOLDOWN_REDUCTION: 'Faster weapon swings, hit rate & shield CD.',
+  UPGRADE_NAME_MAGNET: 'Supply Magnet',
+  UPGRADE_DESC_MAGNET: 'Pulls nearby apples & bombs toward you.',
+  UPGRADE_NAME_XP_GOLD_GAIN: 'XP / Gold +50%',
+  UPGRADE_DESC_XP_GOLD_GAIN: 'Boosts Gold & XP earned from kills & waves.',
 } as const;

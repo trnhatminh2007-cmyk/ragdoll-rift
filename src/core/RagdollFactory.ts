@@ -4,8 +4,10 @@ import {
   ARM_MASS_KG,
   ARM_WIDTH_M,
   BASE_LEG_MOTOR_TORQUE,
+  BOSS_INITIAL_COOLDOWN_SEC,
   COLLISION_CATEGORY,
   COLLISION_MASK,
+  ENEMY_ARCHETYPES,
   type EnemyArchetypeId,
   HEAD_MASS_KG,
   HEAD_RADIUS_M,
@@ -102,6 +104,15 @@ export interface RagdollJoints {
   weaponJoint: planck.WeldJoint | null;
 }
 
+export type BossActionState = 'idle' | 'telegraph' | 'attack';
+export type BossActionKind =
+  | 'none'
+  | 'slam'
+  | 'charge'
+  | 'fireball'
+  | 'dive'
+  | 'roar';
+
 export interface RagdollFighter {
   fighterId: number;
   isPlayer: boolean;
@@ -134,6 +145,14 @@ export interface RagdollFighter {
   swingDir: number;
   smoothedAimAngleRad: number;
   aimInitialized: boolean;
+  stunTimerSec: number;
+  airJumpsRemaining: number;
+  bossActionState: BossActionState;
+  bossActionKind: BossActionKind;
+  bossActionTimerSec: number;
+  bossCooldownSec: number;
+  bossAttackCursor: number;
+  bossChargeDir: number;
 }
 
 export interface CreateRagdollOptions {
@@ -198,6 +217,7 @@ export function createRagdoll(
       : 1.0;
   const torqueScale = Math.max(0.6, massScale * scale);
   const archetype = options.archetype ?? null;
+  const isBoss = archetype !== null && ENEMY_ARCHETYPES[archetype].isBoss;
   const maxHp =
     options.maxHp !== undefined && Number.isFinite(options.maxHp)
       ? options.maxHp
@@ -535,6 +555,14 @@ export function createRagdoll(
     swingDir: 1,
     smoothedAimAngleRad: 0,
     aimInitialized: false,
+    stunTimerSec: 0,
+    airJumpsRemaining: 0,
+    bossActionState: 'idle',
+    bossActionKind: 'none',
+    bossActionTimerSec: 0,
+    bossCooldownSec: isBoss ? BOSS_INITIAL_COOLDOWN_SEC : 0,
+    bossAttackCursor: 0,
+    bossChargeDir: 1,
   };
 }
 

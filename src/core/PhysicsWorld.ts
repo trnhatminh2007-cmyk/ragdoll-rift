@@ -17,6 +17,8 @@ import {
   BARREL_HIT_STOP_MS,
   BARREL_TRIGGER_IMPACT_SPEED,
   BASE_LEG_MOTOR_TORQUE,
+  BOSS_INITIAL_COOLDOWN_SEC,
+  BOSS_TELEGRAPH_DURATION_SEC,
   BOUNCE_PAD_COOLDOWN_SEC,
   BOUNCE_PAD_DEFS,
   BOUNCE_PAD_LAUNCH_VY_MPS,
@@ -28,23 +30,57 @@ import {
   CRIT_DAMAGE_MULTIPLIER,
   CRIT_HIT_STOP_DURATION_MS,
   CRIT_IMPACT_SPEED_MPS,
+  CRIT_LIFESTEAL_MIN_HEAL_BY_STACK,
   CRIT_WAR_HAMMER_SPEED_MPS,
   DEFAULT_DUMMY_COUNT,
+  DRAGON_DIVE_DURATION_SEC,
+  DRAGON_DIVE_SAFE_GUARD_SEC,
+  DRAGON_FIREBALL_COUNT,
+  DRAGON_FIREBALL_SPREAD_RAD,
+  DRAGON_ROAR_KNOCKBACK_IMPULSE,
+  DRAGON_ROAR_RADIUS_M,
+  DRAGON_ROAR_STUN_SEC,
+  DRAGON_SPECIAL_COOLDOWN_SEC,
   DUMMY_SPAWN_XS_M,
   DUMMY_SPAWN_Y_M,
   ENEMY_ARCHETYPES,
   type EnemyArchetypeId,
   EXPLOSIVE_BARREL_DEFS,
+  FIREBALL_PROJECTILE_DAMAGE,
+  FIREBALL_PROJECTILE_IMPULSE,
+  FIREBALL_PROJECTILE_LIFE_SEC,
+  FIREBALL_PROJECTILE_RADIUS_M,
+  FIREBALL_PROJECTILE_SPEED_MPS,
+  GOLEM_CHARGE_DAMAGE,
+  GOLEM_CHARGE_DURATION_SEC,
+  GOLEM_CHARGE_HIT_RANGE_M,
+  GOLEM_CHARGE_KNOCKBACK_X,
+  GOLEM_CHARGE_KNOCKBACK_Y,
+  GOLEM_CHARGE_LEAP_VX,
+  GOLEM_CHARGE_LEAP_VY,
+  GOLEM_CHARGE_SPEED_MPS,
+  GOLEM_PIT_LEAP_MARGIN_M,
+  GOLEM_SLAM_DAMAGE,
+  GOLEM_SLAM_HIT_STOP_MS,
+  GOLEM_SLAM_KNOCKBACK_X,
+  GOLEM_SLAM_KNOCKBACK_Y,
+  GOLEM_SLAM_RADIUS_M,
+  GOLEM_SLAM_TRIGGER_RANGE_M,
+  GOLEM_SPECIAL_COOLDOWN_SEC,
+  GOLEM_TELEGRAPH_MOVE_MULT,
   GRAVITY_Y,
   GROUND_CONTACT_MIN_NORMAL_Y,
   HIP_LIMIT_RAD,
   HIT_COOLDOWN_SEC,
   HIT_STOP_DURATION_MS,
   JUMP_COOLDOWN_SEC,
+  KINETIC_SHIELD_REFLECT_RADIUS_M,
   LEFT_ARM_MOTOR_TORQUE,
   LEG_HEIGHT_M,
+  MAX_ACTIVE_PROJECTILES,
   MAX_ACTIVE_RAGDOLLS,
   MAX_BODY_SPEED_MPS,
+  MAX_DAMAGE_REDUCTION,
   MAX_IMPACT_EVENTS_PER_STEP,
   MIN_WEAPON_IMPACT_SPEED,
   NECK_MOTOR_TORQUE,
@@ -56,18 +92,33 @@ import {
   PLAYER_MOVE_SPEED_MPS,
   PLAYER_SPAWN_X_M,
   PLAYER_SPAWN_Y_M,
+  REVIVE_INVULN_DURATION_SEC,
+  REVIVE_SHOCKWAVE_DAMAGE,
+  REVIVE_SHOCKWAVE_IMPULSE,
+  REVIVE_SHOCKWAVE_RADIUS_M,
   RIGHT_ARM_AIM_TORQUE,
   RIGHT_ARM_IDLE_TORQUE,
   SHOCKWAVE_BOMB_HIT_STOP_MS,
+  SLASH_PROJECTILE_FAN_RAD,
+  SLASH_PROJECTILE_IMPULSE,
+  SLASH_PROJECTILE_LIFE_SEC,
+  SLASH_PROJECTILE_RADIUS_M,
+  SLASH_PROJECTILE_SPEED_MPS,
   SPIKE_PIT_DEF,
   STRESS_DUMMY_SPAWNS,
   WEAPON_HEIGHT_M,
   WEAPON_KNOCKBACK_IMPULSE,
+  WEAPON_MASS_KG,
   WEAPON_MAX_MOTOR_SPEED,
   WEAPON_PD_KD,
   WEAPON_PD_KP,
+  WEAPON_WIDTH_M,
   type WeaponId,
 } from '../config/constants';
+import type {
+  UpgradeCardId,
+  UpgradeModifiers,
+} from '../gameplay/UpgradeSystem';
 import type {
   BossInfoSnapshot,
   PositionSnapshot,
@@ -75,6 +126,7 @@ import type {
 } from '../gameplay/WaveTypes';
 import type { WeaponDefinition } from '../gameplay/WeaponSystem';
 import { createEmptyInputState, InputState } from './InputManager';
+import { ObjectPool } from './ObjectPool';
 import {
   createRagdoll,
   destroyRagdoll,
@@ -151,6 +203,53 @@ export interface HazardEvent {
   hazardId: string;
 }
 
+export type ProjectileKind = 'slash' | 'fireball';
+export type ProjectileOwner = 'player' | 'enemy';
+
+export interface ProjectileState {
+  active: boolean;
+  kind: ProjectileKind;
+  owner: ProjectileOwner;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radiusM: number;
+  damage: number;
+  impulse: number;
+  lifeSec: number;
+  maxLifeSec: number;
+}
+
+export interface LightningArcEvent {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+}
+
+export type CombatSpecialEventKind =
+  | 'shield_block'
+  | 'shield_recharge'
+  | 'revive_burst'
+  | 'lifesteal_heal'
+  | 'boss_telegraph'
+  | 'boss_slam'
+  | 'boss_charge'
+  | 'boss_roar'
+  | 'boss_fireball'
+  | 'player_stun'
+  | 'explosive_kill';
+
+export interface CombatSpecialEvent {
+  kind: CombatSpecialEventKind;
+  worldX: number;
+  worldY: number;
+  radiusM: number;
+  amount: number;
+  fighterId: number;
+}
+
 export interface BarrelState {
   readonly id: string;
   readonly x: number;
@@ -176,12 +275,17 @@ export interface PhysicsStepOutput {
   corpseFreezeCount: number;
   corpseFreezes: readonly CorpseFreezeSnapshot[];
   swingTriggeredThisStep: boolean;
+  lightningArcCount: number;
+  lightningArcs: readonly LightningArcEvent[];
+  specialEventCount: number;
+  specialEvents: readonly CombatSpecialEvent[];
 }
 
 export interface PhysicsWorldOptions {
   mode?: ArenaMode;
   dummyCount?: number;
   continuousCollision?: boolean;
+  rng?: () => number;
 }
 
 interface PendingImpact {
@@ -215,12 +319,109 @@ interface PlanckBodySweep {
 
 const MAX_HAZARD_EVENTS_PER_STEP = 32;
 const MAX_DAMAGE_EVENTS_PER_STEP = 32;
+const MAX_LIGHTNING_ARCS_PER_STEP = 16;
+const MAX_SPECIAL_EVENTS_PER_STEP = 32;
 const MAX_PENDING_BARREL_HITS = 8;
 const MAX_PENDING_BOUNCE_CONTACTS = 16;
 const MAX_PENDING_SPIKE_KILLS = 16;
 const BASE_AI_MOVE_IMPULSE = 1.45;
-const DRAGON_DIVE_DURATION_SEC = 0.85;
 const DAMAGE_SPEED_RANGE_MPS = 10.0;
+const DEFAULT_PROJECTILE_BOUND_PAD_M = 2.5;
+
+function createNeutralUpgradeModifiers(): UpgradeModifiers {
+  return {
+    weaponScaleMult: 1,
+    weaponKnockbackMult: 1,
+    splitStrikeCount: 0,
+    splitStrikeDmgRatio: 0,
+    critLifestealRatio: 0,
+    chainLightningTargets: 0,
+    chainLightningDamage: 0,
+    chainLightningRangeM: 0,
+    bonusCritChance: 0,
+    explosiveKillDamage: 0,
+    explosiveKillRadiusM: 0,
+    explosiveKillImpulse: 0,
+    kineticShieldStacks: 0,
+    kineticShieldCooldownSec: 0,
+    kineticShieldReflectImpulse: 0,
+    maxHpBonusFraction: 0,
+    hpRegenPerSec: 0,
+    damageReduction: 0,
+    reviveStacks: 0,
+    reviveHpFraction: 0,
+    gravityScale: 1,
+    extraJumps: 0,
+    cooldownMult: 1,
+    swingSpeedMult: 1,
+    magnetRadiusM: 0,
+    magnetSpeedMps: 0,
+    xpGoldMultiplier: 1,
+  };
+}
+
+function resetUpgradeModifiersInPlace(m: UpgradeModifiers): void {
+  m.weaponScaleMult = 1;
+  m.weaponKnockbackMult = 1;
+  m.splitStrikeCount = 0;
+  m.splitStrikeDmgRatio = 0;
+  m.critLifestealRatio = 0;
+  m.chainLightningTargets = 0;
+  m.chainLightningDamage = 0;
+  m.chainLightningRangeM = 0;
+  m.bonusCritChance = 0;
+  m.explosiveKillDamage = 0;
+  m.explosiveKillRadiusM = 0;
+  m.explosiveKillImpulse = 0;
+  m.kineticShieldStacks = 0;
+  m.kineticShieldCooldownSec = 0;
+  m.kineticShieldReflectImpulse = 0;
+  m.maxHpBonusFraction = 0;
+  m.hpRegenPerSec = 0;
+  m.damageReduction = 0;
+  m.reviveStacks = 0;
+  m.reviveHpFraction = 0;
+  m.gravityScale = 1;
+  m.extraJumps = 0;
+  m.cooldownMult = 1;
+  m.swingSpeedMult = 1;
+  m.magnetRadiusM = 0;
+  m.magnetSpeedMps = 0;
+  m.xpGoldMultiplier = 1;
+}
+
+function copyUpgradeModifiers(
+  src: Readonly<UpgradeModifiers>,
+  dst: UpgradeModifiers,
+): void {
+  dst.weaponScaleMult = src.weaponScaleMult;
+  dst.weaponKnockbackMult = src.weaponKnockbackMult;
+  dst.splitStrikeCount = src.splitStrikeCount;
+  dst.splitStrikeDmgRatio = src.splitStrikeDmgRatio;
+  dst.critLifestealRatio = src.critLifestealRatio;
+  dst.chainLightningTargets = src.chainLightningTargets;
+  dst.chainLightningDamage = src.chainLightningDamage;
+  dst.chainLightningRangeM = src.chainLightningRangeM;
+  dst.bonusCritChance = src.bonusCritChance;
+  dst.explosiveKillDamage = src.explosiveKillDamage;
+  dst.explosiveKillRadiusM = src.explosiveKillRadiusM;
+  dst.explosiveKillImpulse = src.explosiveKillImpulse;
+  dst.kineticShieldStacks = src.kineticShieldStacks;
+  dst.kineticShieldCooldownSec = src.kineticShieldCooldownSec;
+  dst.kineticShieldReflectImpulse = src.kineticShieldReflectImpulse;
+  dst.maxHpBonusFraction = src.maxHpBonusFraction;
+  dst.hpRegenPerSec = src.hpRegenPerSec;
+  dst.damageReduction = src.damageReduction;
+  dst.reviveStacks = src.reviveStacks;
+  dst.reviveHpFraction = src.reviveHpFraction;
+  dst.gravityScale = src.gravityScale;
+  dst.extraJumps = src.extraJumps;
+  dst.cooldownMult = src.cooldownMult;
+  dst.swingSpeedMult = src.swingSpeedMult;
+  dst.magnetRadiusM = src.magnetRadiusM;
+  dst.magnetSpeedMps = src.magnetSpeedMps;
+  dst.xpGoldMultiplier = src.xpGoldMultiplier;
+}
 
 function normalizeAngle(angleRad: number): number {
   return Math.atan2(Math.sin(angleRad), Math.cos(angleRad));
@@ -247,11 +448,40 @@ export class PhysicsWorld implements WaveWorldPort {
   private lastSpawnedFighter: RagdollFighter | null = null;
 
   private activeWeaponId: WeaponId = 'knight_sword';
+  private activeWeaponBaseReachM = WEAPON_HEIGHT_M;
+  private activeWeaponBaseWidthM = WEAPON_WIDTH_M;
+  private activeWeaponBaseMassKg = WEAPON_MASS_KG;
+  private activeWeaponBaseDamage = 12;
+  private activeWeaponBaseKnockbackMult = 1.0;
+  private activeWeaponBaseSwingSpeedMult = 1.0;
+  private activeWeaponBaseHitCooldownSec = HIT_COOLDOWN_SEC;
+
   private activeWeaponReachM = WEAPON_HEIGHT_M;
   private activeWeaponDamage = 12;
   private activeWeaponKnockbackMult = 1.0;
   private activeWeaponSwingSpeedMult = 1.0;
   private activeWeaponHitCooldownSec = HIT_COOLDOWN_SEC;
+
+  private readonly _rng: () => number;
+  private readonly _modifiers: UpgradeModifiers = createNeutralUpgradeModifiers();
+  private _kineticShieldReady = false;
+  private _kineticShieldTimerSec = 0;
+  private _reviveUsedThisRun = false;
+  private _hpRegenAccum = 0;
+  private _inExplosiveKillBlast = false;
+  private _pendingSlashSwing = false;
+  private _pendingSlashAimAngleRad = 0;
+  private _pendingSlashOriginX = 0;
+  private _pendingSlashOriginY = 0;
+
+  private readonly _projectilePool: ObjectPool<ProjectileState>;
+  private _projMinX = -DEFAULT_PROJECTILE_BOUND_PAD_M;
+  private _projMaxX = ARENA_WIDTH_M + DEFAULT_PROJECTILE_BOUND_PAD_M;
+  private _projMinY = -DEFAULT_PROJECTILE_BOUND_PAD_M;
+  private _projMaxY = ARENA_HEIGHT_M + DEFAULT_PROJECTILE_BOUND_PAD_M;
+  private readonly _lightningArcs: LightningArcEvent[];
+  private readonly _specialEvents: CombatSpecialEvent[];
+  private readonly _lightningVisitedIds: number[] = [0, 0, 0, 0];
 
   private readonly _input: InputState = createEmptyInputState();
   private readonly _scratchVecA = new planck.Vec2(0, 0);
@@ -441,6 +671,7 @@ export class PhysicsWorld implements WaveWorldPort {
   constructor(options: PhysicsWorldOptions = {}) {
     this.arenaMode = options.mode ?? 'sandbox';
     this.isStressMode = options.continuousCollision === true;
+    this._rng = options.rng ?? Math.random;
 
     this.world = new planck.World({
       gravity: new planck.Vec2(0, GRAVITY_Y),
@@ -502,6 +733,57 @@ export class PhysicsWorld implements WaveWorldPort {
         targetFighterId: 0,
       });
     }
+
+    this._lightningArcs = [];
+    for (let i = 0; i < MAX_LIGHTNING_ARCS_PER_STEP; i++) {
+      this._lightningArcs.push({
+        fromX: 0,
+        fromY: 0,
+        toX: 0,
+        toY: 0,
+      });
+    }
+
+    this._specialEvents = [];
+    for (let i = 0; i < MAX_SPECIAL_EVENTS_PER_STEP; i++) {
+      this._specialEvents.push({
+        kind: 'boss_telegraph',
+        worldX: 0,
+        worldY: 0,
+        radiusM: 0,
+        amount: 0,
+        fighterId: 0,
+      });
+    }
+
+    this._projectilePool = new ObjectPool<ProjectileState>(
+      () => ({
+        active: false,
+        kind: 'slash',
+        owner: 'player',
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        radiusM: 0.35,
+        damage: 0,
+        impulse: 0,
+        lifeSec: 0,
+        maxLifeSec: 1,
+      }),
+      (item) => {
+        item.active = false;
+        item.x = 0;
+        item.y = 0;
+        item.vx = 0;
+        item.vy = 0;
+        item.damage = 0;
+        item.impulse = 0;
+        item.lifeSec = 0;
+        item.maxLifeSec = 1;
+      },
+      MAX_ACTIVE_PROJECTILES,
+    );
 
     this._corpseFreezes = [];
     for (let i = 0; i < MAX_ACTIVE_RAGDOLLS; i++) {
@@ -579,6 +861,10 @@ export class PhysicsWorld implements WaveWorldPort {
       corpseFreezeCount: 0,
       corpseFreezes: this._corpseFreezes,
       swingTriggeredThisStep: false,
+      lightningArcCount: 0,
+      lightningArcs: this._lightningArcs,
+      specialEventCount: 0,
+      specialEvents: this._specialEvents,
     };
 
     this.createArenaBounds();
@@ -625,6 +911,53 @@ export class PhysicsWorld implements WaveWorldPort {
 
   get hazardEventCount(): number {
     return this._stepOutput.hazardEventCount;
+  }
+
+  get activeProjectiles(): readonly ProjectileState[] {
+    return this._projectilePool.activeItemsView;
+  }
+
+  get kineticShieldReady(): boolean {
+    return this._kineticShieldReady;
+  }
+
+  get weaponScaleMult(): number {
+    return this._modifiers.weaponScaleMult;
+  }
+
+  get lightningArcs(): readonly LightningArcEvent[] {
+    return this._lightningArcs;
+  }
+
+  get lightningArcCount(): number {
+    return this._stepOutput.lightningArcCount;
+  }
+
+  get specialEvents(): readonly CombatSpecialEvent[] {
+    return this._specialEvents;
+  }
+
+  get specialEventCount(): number {
+    return this._stepOutput.specialEventCount;
+  }
+
+  recycleOutOfBoundsProjectiles(
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+  ): void {
+    this._projMinX = minX;
+    this._projMaxX = maxX;
+    this._projMinY = minY;
+    this._projMaxY = maxY;
+    const active = this._projectilePool.activeItemsView;
+    for (let i = active.length - 1; i >= 0; i--) {
+      const p = active[i];
+      if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) {
+        this._projectilePool.release(p);
+      }
+    }
   }
 
   getActiveWeaponId(): WeaponId {
@@ -768,20 +1101,103 @@ export class PhysicsWorld implements WaveWorldPort {
     }
   }
 
+  private syncWeaponStatsAndBody(reconfigureBody: boolean): void {
+    const scaleMult = this._modifiers.weaponScaleMult;
+    this.activeWeaponReachM = this.activeWeaponBaseReachM * scaleMult;
+    this.activeWeaponDamage = this.activeWeaponBaseDamage;
+    this.activeWeaponKnockbackMult =
+      this.activeWeaponBaseKnockbackMult * this._modifiers.weaponKnockbackMult;
+    this.activeWeaponSwingSpeedMult =
+      this.activeWeaponBaseSwingSpeedMult * this._modifiers.swingSpeedMult;
+    this.activeWeaponHitCooldownSec =
+      this.activeWeaponBaseHitCooldownSec * this._modifiers.cooldownMult;
+
+    if (reconfigureBody) {
+      reconfigureFighterWeapon(
+        this.world,
+        this.player,
+        this.activeWeaponBaseReachM * scaleMult,
+        this.activeWeaponBaseWidthM * scaleMult,
+        this.activeWeaponBaseMassKg,
+      );
+    }
+  }
+
   equipWeapon(def: WeaponDefinition): void {
-    reconfigureFighterWeapon(
-      this.world,
-      this.player,
-      def.reachM,
-      def.widthM,
-      def.massKg,
-    );
     this.activeWeaponId = def.id;
-    this.activeWeaponReachM = def.reachM;
-    this.activeWeaponDamage = def.damage;
-    this.activeWeaponKnockbackMult = def.knockbackMultiplier;
-    this.activeWeaponSwingSpeedMult = def.swingSpeedMultiplier;
-    this.activeWeaponHitCooldownSec = def.hitCooldownSec;
+    this.activeWeaponBaseReachM = def.reachM;
+    this.activeWeaponBaseWidthM = def.widthM;
+    this.activeWeaponBaseMassKg = def.massKg;
+    this.activeWeaponBaseDamage = def.damage;
+    this.activeWeaponBaseKnockbackMult = def.knockbackMultiplier;
+    this.activeWeaponBaseSwingSpeedMult = def.swingSpeedMultiplier;
+    this.activeWeaponBaseHitCooldownSec = def.hitCooldownSec;
+    this.syncWeaponStatsAndBody(true);
+  }
+
+  applyUpgradeModifiers(modifiers: Readonly<UpgradeModifiers>): void {
+    const prevScaleMult = this._modifiers.weaponScaleMult;
+    copyUpgradeModifiers(modifiers, this._modifiers);
+
+    const prevMaxHp = this.player.maxHp;
+    const newMaxHp = Math.max(
+      1,
+      Math.round(PLAYER_MAX_HP * (1 + this._modifiers.maxHpBonusFraction)),
+    );
+    if (newMaxHp !== prevMaxHp) {
+      this.player.maxHp = newMaxHp;
+      if (newMaxHp > prevMaxHp && !this.player.dead) {
+        this.player.hp = Math.min(newMaxHp, this.player.hp + (newMaxHp - prevMaxHp));
+      } else if (this.player.hp > newMaxHp) {
+        this.player.hp = newMaxHp;
+      }
+    }
+
+    const scaleChanged =
+      Math.abs(this._modifiers.weaponScaleMult - prevScaleMult) > 1e-5;
+    this.syncWeaponStatsAndBody(scaleChanged);
+
+    if (this.player.grounded) {
+      this.player.airJumpsRemaining = this._modifiers.extraJumps;
+    }
+  }
+
+  onUpgradeCardPicked(
+    cardId: UpgradeCardId,
+    _newStackCount: number,
+    modifiers: Readonly<UpgradeModifiers>,
+  ): void {
+    const prevScaleMult = this._modifiers.weaponScaleMult;
+    copyUpgradeModifiers(modifiers, this._modifiers);
+
+    if (cardId === 'max_hp') {
+      const prevMaxHp = this.player.maxHp;
+      const newMaxHp = Math.max(
+        1,
+        Math.round(PLAYER_MAX_HP * (1 + modifiers.maxHpBonusFraction)),
+      );
+      const addedHp = Math.max(0, newMaxHp - prevMaxHp);
+      this.player.maxHp = newMaxHp;
+      if (!this.player.dead) {
+        this.player.hp = Math.min(newMaxHp, this.player.hp + addedHp);
+      }
+    }
+
+    if (cardId === 'giant_weapon' || cardId === 'cooldown_reduction') {
+      const scaleChanged =
+        cardId === 'giant_weapon' ||
+        Math.abs(modifiers.weaponScaleMult - prevScaleMult) > 1e-5;
+      this.syncWeaponStatsAndBody(scaleChanged);
+    }
+
+    if (cardId === 'kinetic_shield') {
+      this._kineticShieldReady = true;
+      this._kineticShieldTimerSec = 0;
+    }
+
+    if (cardId === 'extra_jump' && this.player.grounded) {
+      this.player.airJumpsRemaining = modifiers.extraJumps;
+    }
   }
 
   private createArenaBounds(): void {
@@ -937,6 +1353,9 @@ export class PhysicsWorld implements WaveWorldPort {
     this._stepOutput.damageEventCount = 0;
     this._stepOutput.corpseFreezeCount = 0;
     this._stepOutput.swingTriggeredThisStep = false;
+    this._stepOutput.lightningArcCount = 0;
+    this._stepOutput.specialEventCount = 0;
+    this._pendingSlashSwing = false;
     this._pendingImpactCount = 0;
     this._pendingBarrelHitCount = 0;
     this._pendingBounceCount = 0;
@@ -982,6 +1401,9 @@ export class PhysicsWorld implements WaveWorldPort {
           fighter.swingBoostTimerSec - dtSec,
         );
       }
+      if (fighter.stunTimerSec > 0) {
+        fighter.stunTimerSec = Math.max(0, fighter.stunTimerSec - dtSec);
+      }
 
       if (fighter.dead) {
         if (!fighter.isPlayer) {
@@ -998,6 +1420,67 @@ export class PhysicsWorld implements WaveWorldPort {
         continue;
       }
 
+      if (fighter.isPlayer) {
+        if (
+          this.arenaMode === 'combat' &&
+          this._modifiers.hpRegenPerSec > 0 &&
+          fighter.hp < fighter.maxHp
+        ) {
+          this._hpRegenAccum += this._modifiers.hpRegenPerSec * dtSec;
+          if (this._hpRegenAccum >= 1) {
+            const healWhole = Math.floor(this._hpRegenAccum);
+            this._hpRegenAccum -= healWhole;
+            fighter.hp = Math.min(fighter.maxHp, fighter.hp + healWhole);
+          }
+        } else {
+          this._hpRegenAccum = 0;
+        }
+
+        if (
+          this._modifiers.kineticShieldStacks > 0 &&
+          !this._kineticShieldReady
+        ) {
+          const rechargeRate =
+            this._modifiers.cooldownMult > 0
+              ? 1 / this._modifiers.cooldownMult
+              : 1;
+          this._kineticShieldTimerSec -= dtSec * rechargeRate;
+          if (this._kineticShieldTimerSec <= 0) {
+            this._kineticShieldTimerSec = 0;
+            this._kineticShieldReady = true;
+            const pPos = fighter.bodies.torso.getPosition();
+            this.pushSpecialEvent(
+              'shield_recharge',
+              pPos.x,
+              pPos.y,
+              KINETIC_SHIELD_REFLECT_RADIUS_M,
+              0,
+              fighter.fighterId,
+            );
+          }
+        }
+
+        if (this._modifiers.gravityScale < 1) {
+          const buoyancyAccel = -GRAVITY_Y * (1 - this._modifiers.gravityScale);
+          for (let p = 0; p < RAGDOLL_PART_NAMES.length; p++) {
+            const body = fighter.bodies[RAGDOLL_PART_NAMES[p]];
+            body.applyForceToCenter(
+              this._scratchVecA.set(0, body.getMass() * buoyancyAccel),
+              true,
+            );
+          }
+          if (fighter.weaponBody !== null) {
+            fighter.weaponBody.applyForceToCenter(
+              this._scratchVecA.set(
+                0,
+                fighter.weaponBody.getMass() * buoyancyAccel,
+              ),
+              true,
+            );
+          }
+        }
+      }
+
       this.updateGrounded(fighter);
 
       if (fighter.isPlayer) {
@@ -1011,6 +1494,10 @@ export class PhysicsWorld implements WaveWorldPort {
       }
     }
 
+    if (this._pendingSlashSwing) {
+      this.spawnSplitStrikeSlashes();
+    }
+
     // Consume one-shot input flags after applying to player
     this._input.jumpPressed = false;
     this._input.swingTriggered = false;
@@ -1018,6 +1505,7 @@ export class PhysicsWorld implements WaveWorldPort {
     this.world.step(dtSec, velocityIterations, positionIterations);
 
     this.resolvePendingImpacts();
+    this.updateProjectiles(dtSec);
     this.resolvePendingHazards();
     this.enforceBoundaryContainment();
     this.destroyDeadFighters();
@@ -1106,15 +1594,29 @@ export class PhysicsWorld implements WaveWorldPort {
       this.isLegOnPlatformTop(fighter.bodies.rightLeg, scale)
     ) {
       fighter.grounded = true;
+      if (fighter.isPlayer) {
+        fighter.airJumpsRemaining = this._modifiers.extraJumps;
+      }
       return;
     }
     const leftY = fighter.bodies.leftLeg.getPosition().y;
     const rightY = fighter.bodies.rightLeg.getPosition().y;
     const floorTolerance = ARENA_FLOOR_Y_M + 0.55 * scale;
     fighter.grounded = leftY <= floorTolerance || rightY <= floorTolerance;
+    if (fighter.grounded && fighter.isPlayer) {
+      fighter.airJumpsRemaining = this._modifiers.extraJumps;
+    }
   }
 
   private updatePlayerControls(fighter: RagdollFighter, dtSec: number): void {
+    if (fighter.stunTimerSec > 0) {
+      fighter.walkPhase = 0;
+      this.updateBalance(fighter, 0);
+      fighter.joints.rightShoulder.setMaxMotorTorque(RIGHT_ARM_IDLE_TORQUE * 0.4);
+      fighter.joints.rightShoulder.setMotorSpeed(0);
+      return;
+    }
+
     const moveX = clamp(this._input.moveX, -1, 1);
 
     if (Math.abs(moveX) > 0.01) {
@@ -1140,19 +1642,42 @@ export class PhysicsWorld implements WaveWorldPort {
       fighter.walkPhase = 0;
     }
 
-    if (
-      this._input.jumpPressed &&
-      fighter.grounded &&
-      fighter.jumpCooldownSec <= 0
-    ) {
-      const torso = fighter.bodies.torso;
-      torso.applyLinearImpulse(
-        this._scratchVecA.set(0, PLAYER_JUMP_IMPULSE),
-        torso.getWorldCenter(),
-        true,
-      );
-      fighter.jumpCooldownSec = JUMP_COOLDOWN_SEC;
-      fighter.grounded = false;
+    if (this._input.jumpPressed && fighter.jumpCooldownSec <= 0) {
+      if (fighter.grounded) {
+        const torso = fighter.bodies.torso;
+        torso.applyLinearImpulse(
+          this._scratchVecA.set(0, PLAYER_JUMP_IMPULSE),
+          torso.getWorldCenter(),
+          true,
+        );
+        fighter.jumpCooldownSec = JUMP_COOLDOWN_SEC;
+        fighter.grounded = false;
+      } else if (fighter.airJumpsRemaining > 0) {
+        const torso = fighter.bodies.torso;
+        const vel = torso.getLinearVelocity();
+        if (vel.y < 0) {
+          for (let p = 0; p < RAGDOLL_PART_NAMES.length; p++) {
+            const body = fighter.bodies[RAGDOLL_PART_NAMES[p]];
+            const bv = body.getLinearVelocity();
+            if (bv.y < 0) {
+              body.setLinearVelocity(this._scratchVecA.set(bv.x, 0));
+            }
+          }
+          if (fighter.weaponBody !== null) {
+            const wv = fighter.weaponBody.getLinearVelocity();
+            if (wv.y < 0) {
+              fighter.weaponBody.setLinearVelocity(this._scratchVecA.set(wv.x, 0));
+            }
+          }
+        }
+        torso.applyLinearImpulse(
+          this._scratchVecA.set(0, PLAYER_JUMP_IMPULSE),
+          torso.getWorldCenter(),
+          true,
+        );
+        fighter.airJumpsRemaining -= 1;
+        fighter.jumpCooldownSec = JUMP_COOLDOWN_SEC;
+      }
     }
 
     this.updateBalance(fighter, moveX);
@@ -1188,7 +1713,25 @@ export class PhysicsWorld implements WaveWorldPort {
     const dy = playerPos.y - pos.y;
     const dist2D = Math.hypot(dx, dy);
     const dirX = dx >= 0 ? 1 : -1;
-    const moveDir = Math.abs(dx) > cfg.attackRangeM * 0.55 ? dirX : 0;
+    let moveDir = Math.abs(dx) > cfg.attackRangeM * 0.55 ? dirX : 0;
+    if (!cfg.isFlying && dy < -1.6 && Math.abs(dx) < 3.0) {
+      // Ground enemy perched on a platform above player: walk off nearest platform edge
+      for (let pIdx = 0; pIdx < ARENA_PLATFORMS.length; pIdx++) {
+        const plat = ARENA_PLATFORMS[pIdx];
+        const halfW = plat.width * 0.5;
+        if (
+          pos.y > plat.centerY &&
+          pos.x >= plat.centerX - halfW - 0.3 &&
+          pos.x <= plat.centerX + halfW + 0.3
+        ) {
+          moveDir = pos.x <= plat.centerX ? -1 : 1;
+          break;
+        }
+      }
+      if (moveDir === 0) {
+        moveDir = dirX;
+      }
+    }
 
     if (cfg.isFlying) {
       // Cancel gravity across all 6 parts for smooth flight
@@ -1210,18 +1753,146 @@ export class PhysicsWorld implements WaveWorldPort {
 
       if (cfg.diveIntervalSec > 0) {
         fighter.diveTimerSec += dtSec;
-        if (fighter.diveTimerSec >= cfg.diveIntervalSec) {
+        if (
+          fighter.diveTimerSec >= cfg.diveIntervalSec - BOSS_TELEGRAPH_DURATION_SEC &&
+          fighter.diveTimerSec < cfg.diveIntervalSec
+        ) {
+          if (
+            fighter.bossActionState !== 'telegraph' ||
+            fighter.bossActionKind !== 'dive'
+          ) {
+            fighter.bossActionState = 'telegraph';
+            fighter.bossActionKind = 'dive';
+            fighter.bossActionTimerSec = Math.max(
+              0,
+              cfg.diveIntervalSec - fighter.diveTimerSec,
+            );
+            this.pushSpecialEvent(
+              'boss_telegraph',
+              pos.x,
+              pos.y,
+              cfg.attackRangeM,
+              0,
+              fighter.fighterId,
+            );
+          } else {
+            fighter.bossActionTimerSec = Math.max(
+              0,
+              cfg.diveIntervalSec - fighter.diveTimerSec,
+            );
+          }
+        } else if (fighter.diveTimerSec >= cfg.diveIntervalSec) {
+          fighter.bossActionState = 'attack';
+          fighter.bossActionKind = 'dive';
+          fighter.bossActionTimerSec = Math.max(
+            0,
+            cfg.diveIntervalSec + DRAGON_DIVE_DURATION_SEC - fighter.diveTimerSec,
+          );
           targetY = playerPos.y + 0.35;
           if (
             fighter.diveTimerSec >=
             cfg.diveIntervalSec + DRAGON_DIVE_DURATION_SEC
           ) {
             fighter.diveTimerSec = 0;
+            fighter.bossActionState = 'idle';
+            fighter.bossActionKind = 'none';
+            fighter.bossActionTimerSec = 0;
           }
         }
       } else if (Math.abs(dx) <= 2.4 && fighter.attackCooldownSec <= 0) {
         // Swoop toward player when ready to melee strike
         targetY = playerPos.y + 0.4;
+      }
+
+      // Boss Dragon Fireball & Roar specials (never overlap dive telegraph window)
+      if (fighter.archetype === 'boss_dragon') {
+        if (fighter.bossActionState === 'idle') {
+          if (fighter.bossCooldownSec > 0) {
+            fighter.bossCooldownSec = Math.max(0, fighter.bossCooldownSec - dtSec);
+          }
+          if (
+            fighter.bossCooldownSec <= 0 &&
+            fighter.diveTimerSec < cfg.diveIntervalSec - DRAGON_DIVE_SAFE_GUARD_SEC
+          ) {
+            const chosenKind =
+              fighter.bossAttackCursor % 2 === 1 && dist2D <= DRAGON_ROAR_RADIUS_M
+                ? 'roar'
+                : 'fireball';
+            fighter.bossAttackCursor += 1;
+            fighter.bossActionState = 'telegraph';
+            fighter.bossActionKind = chosenKind;
+            fighter.bossActionTimerSec = BOSS_TELEGRAPH_DURATION_SEC;
+            this.pushSpecialEvent(
+              'boss_telegraph',
+              pos.x,
+              pos.y,
+              chosenKind === 'roar'
+                ? DRAGON_ROAR_RADIUS_M
+                : FIREBALL_PROJECTILE_RADIUS_M,
+              0,
+              fighter.fighterId,
+            );
+          }
+        } else if (
+          fighter.bossActionState === 'telegraph' &&
+          (fighter.bossActionKind === 'fireball' ||
+            fighter.bossActionKind === 'roar')
+        ) {
+          fighter.bossActionTimerSec -= dtSec;
+          if (fighter.bossActionTimerSec <= 0) {
+            if (fighter.bossActionKind === 'fireball') {
+              this.spawnFireballProjectiles(
+                pos.x,
+                pos.y,
+                Math.atan2(dy, dx),
+              );
+              this.pushSpecialEvent(
+                'boss_fireball',
+                pos.x,
+                pos.y,
+                FIREBALL_PROJECTILE_RADIUS_M,
+                FIREBALL_PROJECTILE_DAMAGE,
+                fighter.fighterId,
+              );
+            } else {
+              this.pushSpecialEvent(
+                'boss_roar',
+                pos.x,
+                pos.y,
+                DRAGON_ROAR_RADIUS_M,
+                DRAGON_ROAR_STUN_SEC,
+                fighter.fighterId,
+              );
+              if (dist2D <= DRAGON_ROAR_RADIUS_M && !this.player.dead) {
+                if (this._kineticShieldReady) {
+                  this.triggerKineticShieldBlock(0);
+                } else {
+                  this.player.stunTimerSec = DRAGON_ROAR_STUN_SEC;
+                  this.player.bodies.torso.applyLinearImpulse(
+                    this._scratchVecB.set(
+                      dirX * DRAGON_ROAR_KNOCKBACK_IMPULSE,
+                      3.0,
+                    ),
+                    this.player.bodies.torso.getWorldCenter(),
+                    true,
+                  );
+                  this.pushSpecialEvent(
+                    'player_stun',
+                    playerPos.x,
+                    playerPos.y,
+                    0.8,
+                    DRAGON_ROAR_STUN_SEC,
+                    this.player.fighterId,
+                  );
+                }
+              }
+            }
+            fighter.bossActionState = 'idle';
+            fighter.bossActionKind = 'none';
+            fighter.bossActionTimerSec = 0;
+            fighter.bossCooldownSec = DRAGON_SPECIAL_COOLDOWN_SEC;
+          }
+        }
       }
 
       const minFlightY = ARENA_FLOOR_Y_M + 1.5 * cfg.scale;
@@ -1255,81 +1926,285 @@ export class PhysicsWorld implements WaveWorldPort {
 
       this.updateBalance(fighter, moveDir * 0.3);
     } else {
-      // Ground enemy AI
-      if (moveDir !== 0) {
-        fighter.cheatStiffnessTimerSec = CHEAT_STIFFNESS_DURATION_SEC;
-        fighter.walkPhase += dtSec * cfg.moveSpeedMps * 1.6;
+      // Ground enemy AI (including boss_golem specials)
+      let isGolemCharging = false;
+      let moveSpeedMult = 1.0;
 
-        const targetVx = moveDir * cfg.moveSpeedMps;
-        const deltaVx = targetVx - vel.x;
-        const maxImpulse = BASE_AI_MOVE_IMPULSE * fighter.massScale;
-        const impulseX = clamp(
-          deltaVx * 0.65 * fighter.massScale,
-          -maxImpulse,
-          maxImpulse,
-        );
-        torso.applyLinearImpulse(
-          this._scratchVecA.set(impulseX, 0),
-          torso.getWorldCenter(),
-          true,
-        );
-      } else {
-        fighter.walkPhase = 0;
-      }
-
-      // Pit-jump avoidance across center spike_pit [13.2, 16.8]
-      const pitMinX = SPIKE_PIT_DEF.centerX - SPIKE_PIT_DEF.width * 0.5;
-      const pitMaxX = SPIKE_PIT_DEF.centerX + SPIKE_PIT_DEF.width * 0.5;
-      const playerAcrossPit =
-        (pos.x < pitMinX && playerPos.x > pitMinX + 0.3) ||
-        (pos.x > pitMaxX && playerPos.x < pitMaxX - 0.3);
-      const nearLeftPitEdge =
-        pos.x >= pitMinX - 1.8 && pos.x <= pitMinX + 0.1 && dirX > 0;
-      const nearRightPitEdge =
-        pos.x >= pitMaxX - 0.1 && pos.x <= pitMaxX + 1.8 && dirX < 0;
-
-      if (
-        fighter.grounded &&
-        fighter.jumpCooldownSec <= 0 &&
-        playerAcrossPit &&
-        (nearLeftPitEdge || nearRightPitEdge)
-      ) {
-        torso.applyLinearImpulse(
-          this._scratchVecA.set(
-            dirX * 16 * fighter.massScale,
-            PLAYER_JUMP_IMPULSE * 0.78 * fighter.massScale,
-          ),
-          torso.getWorldCenter(),
-          true,
-        );
-        fighter.jumpCooldownSec = 0.65;
-        fighter.grounded = false;
-      }
-
-      // Periodic hop (slime)
-      if (cfg.hopIntervalSec > 0 && cfg.hopImpulse > 0) {
-        fighter.hopTimerSec += dtSec;
-        if (
-          fighter.hopTimerSec >= cfg.hopIntervalSec &&
-          fighter.grounded &&
-          fighter.jumpCooldownSec <= 0
+      if (fighter.archetype === 'boss_golem') {
+        if (fighter.bossActionState === 'idle') {
+          if (fighter.bossCooldownSec > 0) {
+            fighter.bossCooldownSec = Math.max(0, fighter.bossCooldownSec - dtSec);
+          }
+          if (fighter.bossCooldownSec <= 0) {
+            const chosenKind =
+              dist2D <= GOLEM_SLAM_TRIGGER_RANGE_M
+                ? fighter.bossAttackCursor % 2 === 0
+                  ? 'slam'
+                  : 'charge'
+                : 'charge';
+            fighter.bossAttackCursor += 1;
+            fighter.bossActionState = 'telegraph';
+            fighter.bossActionKind = chosenKind;
+            fighter.bossActionTimerSec = BOSS_TELEGRAPH_DURATION_SEC;
+            fighter.bossChargeDir = dirX;
+            this.pushSpecialEvent(
+              'boss_telegraph',
+              pos.x,
+              pos.y,
+              chosenKind === 'slam'
+                ? GOLEM_SLAM_RADIUS_M
+                : GOLEM_CHARGE_HIT_RANGE_M,
+              0,
+              fighter.fighterId,
+            );
+          }
+        } else if (fighter.bossActionState === 'telegraph') {
+          moveSpeedMult = GOLEM_TELEGRAPH_MOVE_MULT;
+          fighter.bossActionTimerSec -= dtSec;
+          if (fighter.bossActionTimerSec <= 0) {
+            if (fighter.bossActionKind === 'slam') {
+              if (dist2D <= GOLEM_SLAM_RADIUS_M) {
+                this.damagePlayer(
+                  GOLEM_SLAM_DAMAGE,
+                  dirX * GOLEM_SLAM_KNOCKBACK_X,
+                  GOLEM_SLAM_KNOCKBACK_Y,
+                );
+              }
+              this.pushSpecialEvent(
+                'boss_slam',
+                pos.x,
+                pos.y,
+                GOLEM_SLAM_RADIUS_M,
+                GOLEM_SLAM_DAMAGE,
+                fighter.fighterId,
+              );
+              this._stepOutput.hitStopTriggeredMs = Math.max(
+                this._stepOutput.hitStopTriggeredMs,
+                GOLEM_SLAM_HIT_STOP_MS,
+              );
+              fighter.bossActionState = 'idle';
+              fighter.bossActionKind = 'none';
+              fighter.bossActionTimerSec = 0;
+              fighter.bossCooldownSec = GOLEM_SPECIAL_COOLDOWN_SEC;
+              fighter.attackCooldownSec = Math.max(
+                fighter.attackCooldownSec,
+                cfg.attackCooldownSec * 0.75,
+              );
+            } else if (fighter.bossActionKind === 'charge') {
+              fighter.bossActionState = 'attack';
+              fighter.bossActionTimerSec = GOLEM_CHARGE_DURATION_SEC;
+              fighter.bossChargeDir = dirX;
+              this.pushSpecialEvent(
+                'boss_charge',
+                pos.x,
+                pos.y,
+                GOLEM_CHARGE_HIT_RANGE_M,
+                GOLEM_CHARGE_DAMAGE,
+                fighter.fighterId,
+              );
+            }
+          }
+        } else if (
+          fighter.bossActionState === 'attack' &&
+          fighter.bossActionKind === 'charge'
         ) {
+          isGolemCharging = true;
+          fighter.cheatStiffnessTimerSec = CHEAT_STIFFNESS_DURATION_SEC;
+          fighter.walkPhase += dtSec * 18;
+
+          const chargeVx = fighter.bossChargeDir * GOLEM_CHARGE_SPEED_MPS;
+          const deltaVx = chargeVx - vel.x;
+          const maxChargeImpulse = 3.6 * fighter.massScale;
+          const chargeImpulse = clamp(
+            deltaVx * 0.85 * fighter.massScale,
+            -maxChargeImpulse,
+            maxChargeImpulse,
+          );
           torso.applyLinearImpulse(
-            this._scratchVecA.set(moveDir * 3.0, cfg.hopImpulse),
+            this._scratchVecA.set(chargeImpulse, 0),
             torso.getWorldCenter(),
             true,
           );
-          fighter.hopTimerSec = 0;
-          fighter.jumpCooldownSec = 0.35;
-          fighter.grounded = false;
+
+          // Pit-clearing leap during charge so boss_golem never suicides into spike_pit
+          const pitMinX = SPIKE_PIT_DEF.centerX - SPIKE_PIT_DEF.width * 0.5;
+          const pitMaxX = SPIKE_PIT_DEF.centerX + SPIKE_PIT_DEF.width * 0.5;
+          const leapRight =
+            fighter.bossChargeDir > 0 &&
+            pos.x >= pitMinX - GOLEM_PIT_LEAP_MARGIN_M &&
+            pos.x <= pitMinX + 0.3;
+          const leapLeft =
+            fighter.bossChargeDir < 0 &&
+            pos.x <= pitMaxX + GOLEM_PIT_LEAP_MARGIN_M &&
+            pos.x >= pitMaxX - 0.3;
+
+          if (
+            fighter.grounded &&
+            fighter.jumpCooldownSec <= 0 &&
+            (leapRight || leapLeft)
+          ) {
+            const leapVx = fighter.bossChargeDir * GOLEM_CHARGE_LEAP_VX;
+            for (let p = 0; p < RAGDOLL_PART_NAMES.length; p++) {
+              fighter.bodies[RAGDOLL_PART_NAMES[p]].setLinearVelocity(
+                this._scratchVecA.set(leapVx, GOLEM_CHARGE_LEAP_VY),
+              );
+            }
+            fighter.jumpCooldownSec = 0.65;
+            fighter.grounded = false;
+          }
+
+          fighter.bossActionTimerSec -= dtSec;
+          const hitLeftWall =
+            fighter.bossChargeDir < 0 &&
+            pos.x <= ARENA_LEFT_WALL_X_M + 1.2 * fighter.scale;
+          const hitRightWall =
+            fighter.bossChargeDir > 0 &&
+            pos.x >= ARENA_RIGHT_WALL_X_M - 1.2 * fighter.scale;
+
+          if (dist2D <= GOLEM_CHARGE_HIT_RANGE_M) {
+            this.damagePlayer(
+              GOLEM_CHARGE_DAMAGE,
+              fighter.bossChargeDir * GOLEM_CHARGE_KNOCKBACK_X,
+              GOLEM_CHARGE_KNOCKBACK_Y,
+            );
+            fighter.bossActionState = 'idle';
+            fighter.bossActionKind = 'none';
+            fighter.bossActionTimerSec = 0;
+            fighter.bossCooldownSec = GOLEM_SPECIAL_COOLDOWN_SEC;
+            fighter.attackCooldownSec = Math.max(
+              fighter.attackCooldownSec,
+              cfg.attackCooldownSec * 0.75,
+            );
+          } else if (
+            fighter.bossActionTimerSec <= 0 ||
+            hitLeftWall ||
+            hitRightWall
+          ) {
+            fighter.bossActionState = 'idle';
+            fighter.bossActionKind = 'none';
+            fighter.bossActionTimerSec = 0;
+            fighter.bossCooldownSec = GOLEM_SPECIAL_COOLDOWN_SEC;
+          }
         }
       }
 
-      this.updateBalance(fighter, moveDir);
+      if (!isGolemCharging) {
+        if (moveDir !== 0) {
+          fighter.cheatStiffnessTimerSec = CHEAT_STIFFNESS_DURATION_SEC;
+          fighter.walkPhase += dtSec * cfg.moveSpeedMps * moveSpeedMult * 1.6;
+
+          const targetVx = moveDir * cfg.moveSpeedMps * moveSpeedMult;
+          const deltaVx = targetVx - vel.x;
+          const maxImpulse = BASE_AI_MOVE_IMPULSE * fighter.massScale;
+          const impulseX = clamp(
+            deltaVx * 0.65 * fighter.massScale,
+            -maxImpulse,
+            maxImpulse,
+          );
+          torso.applyLinearImpulse(
+            this._scratchVecA.set(impulseX, 0),
+            torso.getWorldCenter(),
+            true,
+          );
+        } else {
+          fighter.walkPhase = 0;
+        }
+
+        // Pit-jump avoidance across center spike_pit [13.2, 16.8]
+        const pitMinX = SPIKE_PIT_DEF.centerX - SPIKE_PIT_DEF.width * 0.5;
+        const pitMaxX = SPIKE_PIT_DEF.centerX + SPIKE_PIT_DEF.width * 0.5;
+        const playerAcrossPit =
+          (pos.x < pitMinX && playerPos.x > pitMinX + 0.3) ||
+          (pos.x > pitMaxX && playerPos.x < pitMaxX - 0.3);
+        const nearLeftPitEdge =
+          pos.x >= pitMinX - 1.8 && pos.x <= pitMinX + 0.1 && dirX > 0;
+        const nearRightPitEdge =
+          pos.x >= pitMaxX - 0.1 && pos.x <= pitMaxX + 1.8 && dirX < 0;
+
+        if (
+          fighter.grounded &&
+          fighter.jumpCooldownSec <= 0 &&
+          playerAcrossPit &&
+          (nearLeftPitEdge || nearRightPitEdge)
+        ) {
+          torso.applyLinearImpulse(
+            this._scratchVecA.set(
+              dirX * 16 * fighter.massScale,
+              PLAYER_JUMP_IMPULSE * 0.78 * fighter.massScale,
+            ),
+            torso.getWorldCenter(),
+            true,
+          );
+          fighter.jumpCooldownSec = 0.65;
+          fighter.grounded = false;
+        }
+
+        // Hop over unexploded barrels blocking path
+        if (
+          moveDir !== 0 &&
+          fighter.grounded &&
+          fighter.jumpCooldownSec <= 0 &&
+          Math.abs(vel.x) < 0.35
+        ) {
+          for (let bIdx = 0; bIdx < this._barrels.length; bIdx++) {
+            const b = this._barrels[bIdx];
+            if (
+              !b.exploded &&
+              Math.abs(pos.x - b.x) < 1.35 &&
+              Math.sign(b.x - pos.x) === moveDir
+            ) {
+              torso.applyLinearImpulse(
+                this._scratchVecA.set(
+                  moveDir * 6.0 * fighter.massScale,
+                  PLAYER_JUMP_IMPULSE * 0.65 * fighter.massScale,
+                ),
+                torso.getWorldCenter(),
+                true,
+              );
+              fighter.jumpCooldownSec = 0.55;
+              fighter.grounded = false;
+              break;
+            }
+          }
+        }
+
+        // Periodic hop (slime)
+        if (cfg.hopIntervalSec > 0 && cfg.hopImpulse > 0) {
+          fighter.hopTimerSec += dtSec;
+          if (
+            fighter.hopTimerSec >= cfg.hopIntervalSec &&
+            fighter.grounded &&
+            fighter.jumpCooldownSec <= 0
+          ) {
+            torso.applyLinearImpulse(
+              this._scratchVecA.set(moveDir * 3.0, cfg.hopImpulse),
+              torso.getWorldCenter(),
+              true,
+            );
+            fighter.hopTimerSec = 0;
+            fighter.jumpCooldownSec = 0.35;
+            fighter.grounded = false;
+          }
+        }
+      }
+
+      this.updateBalance(
+        fighter,
+        isGolemCharging ? fighter.bossChargeDir : moveDir,
+      );
+
+      if (isGolemCharging) {
+        return;
+      }
     }
 
-    // Melee strike
-    if (dist2D <= cfg.attackRangeM && fighter.attackCooldownSec <= 0) {
+    // Melee strike (suppressed while boss is telegraphing or executing a special attack)
+    if (
+      fighter.bossActionState === 'idle' &&
+      dist2D <= cfg.attackRangeM &&
+      fighter.attackCooldownSec <= 0
+    ) {
+      const isRogueliteBoss = cfg.isBoss && fighter.maxHp > cfg.baseHp;
       torso.applyLinearImpulse(
         this._scratchVecA.set(
           dirX * 6.0 * fighter.massScale,
@@ -1338,13 +2213,17 @@ export class PhysicsWorld implements WaveWorldPort {
         torso.getWorldCenter(),
         true,
       );
-      fighter.attackCooldownSec = cfg.attackCooldownSec;
+      fighter.attackCooldownSec = isRogueliteBoss
+        ? cfg.attackCooldownSec * 2.5
+        : cfg.attackCooldownSec;
       if (this.player.invulnTimerSec <= 0) {
-        this.damagePlayer(
-          cfg.baseDamage,
-          dirX * cfg.attackKnockbackImpulse,
-          3.5,
-        );
+        const meleeDmg = isRogueliteBoss
+          ? Math.max(1, Math.round(cfg.baseDamage * 0.5))
+          : cfg.baseDamage;
+        const meleeKb = isRogueliteBoss
+          ? cfg.attackKnockbackImpulse * 0.65
+          : cfg.attackKnockbackImpulse;
+        this.damagePlayer(meleeDmg, dirX * meleeKb, 3.5);
       }
     }
   }
@@ -1475,19 +2354,17 @@ export class PhysicsWorld implements WaveWorldPort {
     const torso = fighter.bodies.torso;
     const torsoPos = torso.getPosition();
     const torsoAngle = torso.getAngle();
+    const cos = Math.cos(torsoAngle);
+    const sin = Math.sin(torsoAngle);
+    const shoulderWorldX =
+      torsoPos.x +
+      (RIGHT_SHOULDER_TORSO_LOCAL_X * cos - RIGHT_SHOULDER_TORSO_LOCAL_Y * sin);
+    const shoulderWorldY =
+      torsoPos.y +
+      (RIGHT_SHOULDER_TORSO_LOCAL_X * sin + RIGHT_SHOULDER_TORSO_LOCAL_Y * cos);
 
     let aimAngleRad = this._input.aimAngleRad;
     if (!this._input.isTouchActive) {
-      const cos = Math.cos(torsoAngle);
-      const sin = Math.sin(torsoAngle);
-      const shoulderWorldX =
-        torsoPos.x +
-        (RIGHT_SHOULDER_TORSO_LOCAL_X * cos -
-          RIGHT_SHOULDER_TORSO_LOCAL_Y * sin);
-      const shoulderWorldY =
-        torsoPos.y +
-        (RIGHT_SHOULDER_TORSO_LOCAL_X * sin +
-          RIGHT_SHOULDER_TORSO_LOCAL_Y * cos);
       aimAngleRad = Math.atan2(
         this._input.pointerWorldY - shoulderWorldY,
         this._input.pointerWorldX - shoulderWorldX,
@@ -1516,6 +2393,12 @@ export class PhysicsWorld implements WaveWorldPort {
     if (this._input.swingTriggered) {
       if (!fighter.dead) {
         this._stepOutput.swingTriggeredThisStep = true;
+        if (this._modifiers.splitStrikeCount > 0) {
+          this._pendingSlashSwing = true;
+          this._pendingSlashAimAngleRad = aimAngleRad;
+          this._pendingSlashOriginX = shoulderWorldX;
+          this._pendingSlashOriginY = shoulderWorldY;
+        }
       }
       fighter.swingDir =
         Math.abs(err) >= 0.08
@@ -1525,7 +2408,7 @@ export class PhysicsWorld implements WaveWorldPort {
           : relAngVel >= 0
             ? 1
             : -1;
-      fighter.swingBoostTimerSec = 0.09;
+      fighter.swingBoostTimerSec = 0.09 * this._modifiers.cooldownMult;
       fighter.bodies.rightArm.applyAngularImpulse(
         fighter.swingDir * ARM_MASS_KG * 4.5,
         true,
@@ -1618,9 +2501,9 @@ export class PhysicsWorld implements WaveWorldPort {
     if (isBoss) {
       this._stepOutput.bossKilledThisStep = true;
     }
+    const torsoPos = fighter.bodies.torso.getPosition();
     const idx = this._stepOutput.killEventCount;
     if (idx < MAX_ACTIVE_RAGDOLLS) {
-      const torsoPos = fighter.bodies.torso.getPosition();
       const ev = this._killEvents[idx];
       ev.fighterId = fighter.fighterId;
       ev.archetype = fighter.archetype;
@@ -1628,6 +2511,71 @@ export class PhysicsWorld implements WaveWorldPort {
       ev.worldX = torsoPos.x;
       ev.worldY = torsoPos.y;
       this._stepOutput.killEventCount = idx + 1;
+    }
+
+    if (
+      this.arenaMode === 'combat' &&
+      !this._inExplosiveKillBlast &&
+      this._modifiers.explosiveKillDamage > 0 &&
+      this._modifiers.explosiveKillRadiusM > 0
+    ) {
+      this._inExplosiveKillBlast = true;
+      const originX = torsoPos.x;
+      const originY = torsoPos.y;
+      const blastRadius = this._modifiers.explosiveKillRadiusM;
+      const blastDamage = this._modifiers.explosiveKillDamage;
+      const blastImpulse = this._modifiers.explosiveKillImpulse;
+      try {
+        for (let i = 0; i < this._dummies.length; i++) {
+          const other = this._dummies[i];
+          if (other.dead || other.fighterId === fighter.fighterId) {
+            continue;
+          }
+          const oPos = other.bodies.torso.getPosition();
+          const dx = oPos.x - originX;
+          const dy = oPos.y - originY;
+          const dist = Math.hypot(dx, dy);
+          if (dist > blastRadius) {
+            continue;
+          }
+          let dirX = dx;
+          let dirY = dy + 0.35;
+          const len = Math.hypot(dirX, dirY);
+          if (len > 0.0001) {
+            dirX /= len;
+            dirY /= len;
+          } else {
+            dirX = 0;
+            dirY = 1;
+          }
+          this.applyDamageToEnemy(
+            other,
+            blastDamage,
+            dirX * blastImpulse,
+            dirY * blastImpulse,
+            oPos.x,
+            oPos.y,
+          );
+        }
+        this.pushSpecialEvent(
+          'explosive_kill',
+          originX,
+          originY,
+          blastRadius,
+          blastDamage,
+          fighter.fighterId,
+        );
+        this.pushHazardEvent(
+          'shockwave_blast',
+          originX,
+          originY,
+          1.15,
+          fighter.fighterId,
+          'explosive_kill',
+        );
+      } finally {
+        this._inExplosiveKillBlast = false;
+      }
     }
   }
 
@@ -1709,13 +2657,351 @@ export class PhysicsWorld implements WaveWorldPort {
     }
   }
 
+  private nextRand(): number {
+    const v = this._rng();
+    if (!Number.isFinite(v)) {
+      return 0;
+    }
+    return v < 0 ? 0 : v >= 1 ? 0.999999 : v;
+  }
+
+  private pushSpecialEvent(
+    kind: CombatSpecialEventKind,
+    worldX: number,
+    worldY: number,
+    radiusM: number,
+    amount: number,
+    fighterId: number,
+  ): void {
+    const idx = this._stepOutput.specialEventCount;
+    if (idx >= MAX_SPECIAL_EVENTS_PER_STEP) {
+      return;
+    }
+    const ev = this._specialEvents[idx];
+    ev.kind = kind;
+    ev.worldX = worldX;
+    ev.worldY = worldY;
+    ev.radiusM = radiusM;
+    ev.amount = amount;
+    ev.fighterId = fighterId;
+    this._stepOutput.specialEventCount = idx + 1;
+  }
+
+  private pushLightningArc(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+  ): void {
+    const idx = this._stepOutput.lightningArcCount;
+    if (idx >= MAX_LIGHTNING_ARCS_PER_STEP) {
+      return;
+    }
+    const arc = this._lightningArcs[idx];
+    arc.fromX = fromX;
+    arc.fromY = fromY;
+    arc.toX = toX;
+    arc.toY = toY;
+    this._stepOutput.lightningArcCount = idx + 1;
+  }
+
+  private spawnSplitStrikeSlashes(): void {
+    const count = this._modifiers.splitStrikeCount;
+    if (count <= 0 || this._modifiers.splitStrikeDmgRatio <= 0) {
+      return;
+    }
+    const slashDamage = Math.max(
+      1,
+      Math.round(this.activeWeaponDamage * this._modifiers.splitStrikeDmgRatio),
+    );
+    const baseAngle = this._pendingSlashAimAngleRad;
+    const originX = this._pendingSlashOriginX;
+    const originY = this._pendingSlashOriginY;
+
+    for (let i = 0; i < count; i++) {
+      if (this._projectilePool.activeCount >= MAX_ACTIVE_PROJECTILES) {
+        break;
+      }
+      const angleOffset =
+        count === 1
+          ? 0
+          : count === 2
+            ? (i === 0 ? -0.5 : 0.5) * SLASH_PROJECTILE_FAN_RAD
+            : (i - 1) * SLASH_PROJECTILE_FAN_RAD;
+      const angle = baseAngle + angleOffset;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+
+      const proj = this._projectilePool.acquire();
+      proj.active = true;
+      proj.kind = 'slash';
+      proj.owner = 'player';
+      proj.x = originX + cos * 0.7;
+      proj.y = originY + sin * 0.7;
+      proj.vx = cos * SLASH_PROJECTILE_SPEED_MPS;
+      proj.vy = sin * SLASH_PROJECTILE_SPEED_MPS;
+      proj.radiusM = SLASH_PROJECTILE_RADIUS_M;
+      proj.damage = slashDamage;
+      proj.impulse = SLASH_PROJECTILE_IMPULSE;
+      proj.lifeSec = 0;
+      proj.maxLifeSec = SLASH_PROJECTILE_LIFE_SEC;
+    }
+  }
+
+  private spawnFireballProjectiles(
+    originX: number,
+    originY: number,
+    baseAngleRad: number,
+  ): void {
+    const count = DRAGON_FIREBALL_COUNT;
+    for (let i = 0; i < count; i++) {
+      if (this._projectilePool.activeCount >= MAX_ACTIVE_PROJECTILES) {
+        break;
+      }
+      const offset = (i - (count - 1) * 0.5) * DRAGON_FIREBALL_SPREAD_RAD;
+      const angle = baseAngleRad + offset;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+
+      const proj = this._projectilePool.acquire();
+      proj.active = true;
+      proj.kind = 'fireball';
+      proj.owner = 'enemy';
+      proj.x = originX + cos * 0.95;
+      proj.y = originY + sin * 0.95;
+      proj.vx = cos * FIREBALL_PROJECTILE_SPEED_MPS;
+      proj.vy = sin * FIREBALL_PROJECTILE_SPEED_MPS;
+      proj.radiusM = FIREBALL_PROJECTILE_RADIUS_M;
+      proj.damage = FIREBALL_PROJECTILE_DAMAGE;
+      proj.impulse = FIREBALL_PROJECTILE_IMPULSE;
+      proj.lifeSec = 0;
+      proj.maxLifeSec = FIREBALL_PROJECTILE_LIFE_SEC;
+    }
+  }
+
+  private updateProjectiles(dtSec: number): void {
+    const active = this._projectilePool.activeItemsView;
+    for (let i = active.length - 1; i >= 0; i--) {
+      const p = active[i];
+      p.x += p.vx * dtSec;
+      p.y += p.vy * dtSec;
+      p.lifeSec += dtSec;
+
+      let shouldRecycle =
+        p.lifeSec >= p.maxLifeSec ||
+        p.y <= ARENA_FLOOR_Y_M ||
+        p.x < this._projMinX ||
+        p.x > this._projMaxX ||
+        p.y < this._projMinY ||
+        p.y > this._projMaxY;
+
+      if (!shouldRecycle) {
+        for (let platIdx = 0; platIdx < ARENA_PLATFORMS.length; platIdx++) {
+          const plat = ARENA_PLATFORMS[platIdx];
+          const halfW = plat.width * 0.5;
+          const halfH = plat.height * 0.5;
+          if (
+            p.x >= plat.centerX - halfW &&
+            p.x <= plat.centerX + halfW &&
+            p.y >= plat.centerY - halfH &&
+            p.y <= plat.centerY + halfH
+          ) {
+            shouldRecycle = true;
+            break;
+          }
+        }
+      }
+
+      if (!shouldRecycle) {
+        const speed = Math.hypot(p.vx, p.vy);
+        const dirX = speed > 0.0001 ? p.vx / speed : 1;
+        const dirY = speed > 0.0001 ? p.vy / speed : 0;
+
+        if (p.owner === 'player') {
+          for (let eIdx = 0; eIdx < this._dummies.length; eIdx++) {
+            const enemy = this._dummies[eIdx];
+            if (enemy.dead) {
+              continue;
+            }
+            const ePos = enemy.bodies.torso.getPosition();
+            const hitR = p.radiusM + 0.65 * enemy.scale;
+            const dx = ePos.x - p.x;
+            const dy = ePos.y - p.y;
+            if (dx * dx + dy * dy <= hitR * hitR) {
+              this.applyDamageToEnemy(
+                enemy,
+                p.damage,
+                dirX * p.impulse,
+                Math.max(2.0, dirY * p.impulse + 2.0),
+                p.x,
+                p.y,
+              );
+              shouldRecycle = true;
+              break;
+            }
+          }
+        } else if (!this.player.dead) {
+          const pPos = this.player.bodies.torso.getPosition();
+          const hitR = p.radiusM + 0.65 * this.player.scale;
+          const dx = pPos.x - p.x;
+          const dy = pPos.y - p.y;
+          if (dx * dx + dy * dy <= hitR * hitR) {
+            this.damagePlayer(
+              p.damage,
+              dirX * p.impulse,
+              Math.max(3.5, dirY * p.impulse * 0.5),
+            );
+            shouldRecycle = true;
+          }
+        }
+      }
+
+      if (shouldRecycle) {
+        this._projectilePool.release(p);
+      }
+    }
+  }
+
+  private triggerKineticShieldBlock(blockedDamage: number): void {
+    this._kineticShieldReady = false;
+    this._kineticShieldTimerSec = this._modifiers.kineticShieldCooldownSec;
+    const pPos = this.player.bodies.torso.getPosition();
+    const reflectImpulse = this._modifiers.kineticShieldReflectImpulse;
+
+    for (let i = 0; i < this._dummies.length; i++) {
+      const enemy = this._dummies[i];
+      if (enemy.dead) {
+        continue;
+      }
+      const ePos = enemy.bodies.torso.getPosition();
+      const dx = ePos.x - pPos.x;
+      const dy = ePos.y - pPos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > KINETIC_SHIELD_REFLECT_RADIUS_M) {
+        continue;
+      }
+      let dirX = dx;
+      let dirY = dy + 0.35;
+      const len = Math.hypot(dirX, dirY);
+      if (len > 0.0001) {
+        dirX /= len;
+        dirY /= len;
+      } else {
+        dirX = 1;
+        dirY = 0.35;
+      }
+      const kbMult =
+        enemy.archetype !== null
+          ? ENEMY_ARCHETYPES[enemy.archetype].knockbackMultiplier
+          : 1.0;
+      const torso = enemy.bodies.torso;
+      torso.applyLinearImpulse(
+        this._scratchVecB.set(
+          dirX * reflectImpulse * kbMult,
+          dirY * reflectImpulse * kbMult,
+        ),
+        torso.getWorldCenter(),
+        true,
+      );
+    }
+
+    this.pushSpecialEvent(
+      'shield_block',
+      pPos.x,
+      pPos.y,
+      KINETIC_SHIELD_REFLECT_RADIUS_M,
+      blockedDamage,
+      this.player.fighterId,
+    );
+  }
+
+  private liftPlayerAboveSpikePit(): void {
+    const f = this.player;
+    const s = f.scale;
+    const sx = clamp(
+      f.bodies.torso.getPosition().x,
+      ARENA_LEFT_WALL_X_M + 1.0,
+      ARENA_RIGHT_WALL_X_M - 1.0,
+    );
+    const sy = 3.2;
+
+    this.liftBody(f.bodies.torso, sx, sy, 11.0);
+    this.liftBody(f.bodies.head, sx, sy + 0.84 * s, 11.0);
+    this.liftBody(f.bodies.leftArm, sx - 0.36 * s, sy, 11.0);
+    this.liftBody(f.bodies.rightArm, sx + 0.36 * s, sy, 11.0);
+    this.liftBody(f.bodies.leftLeg, sx - 0.18 * s, sy - 0.86 * s, 11.0);
+    this.liftBody(f.bodies.rightLeg, sx + 0.18 * s, sy - 0.86 * s, 11.0);
+    if (f.weaponBody !== null) {
+      const weaponOffsetY = -(0.32 * s + this.activeWeaponReachM * 0.42);
+      this.liftBody(f.weaponBody, sx + 0.36 * s, sy + weaponOffsetY, 11.0);
+    }
+    f.grounded = false;
+  }
+
+  private liftBody(body: planck.Body, x: number, y: number, vy: number): void {
+    body.setTransform(this._scratchVecA.set(x, y), 0);
+    body.setLinearVelocity(this._scratchVecB.set(0, vy));
+    body.setAngularVelocity(0);
+    body.setAwake(true);
+  }
+
+  private tryTriggerPlayerRevive(fromSpikePit: boolean): boolean {
+    if (
+      this._modifiers.reviveStacks <= 0 ||
+      this._reviveUsedThisRun ||
+      this._stressImmortal
+    ) {
+      return false;
+    }
+    this._reviveUsedThisRun = true;
+    const restoredHp = Math.max(
+      1,
+      Math.round(this.player.maxHp * this._modifiers.reviveHpFraction),
+    );
+    this.player.hp = restoredHp;
+    this.player.dead = false;
+    this.player.invulnTimerSec = REVIVE_INVULN_DURATION_SEC;
+    this.player.stunTimerSec = 0;
+
+    if (fromSpikePit) {
+      this.liftPlayerAboveSpikePit();
+    }
+
+    const pPos = this.player.bodies.torso.getPosition();
+    this.triggerShockwave(
+      pPos.x,
+      pPos.y,
+      REVIVE_SHOCKWAVE_RADIUS_M,
+      REVIVE_SHOCKWAVE_DAMAGE,
+      REVIVE_SHOCKWAVE_IMPULSE,
+    );
+    this.pushSpecialEvent(
+      'revive_burst',
+      pPos.x,
+      pPos.y,
+      REVIVE_SHOCKWAVE_RADIUS_M,
+      restoredHp,
+      this.player.fighterId,
+    );
+    return true;
+  }
+
   damagePlayer(amount: number, impulseX: number, impulseY: number): boolean {
     if (this.player.dead || this.player.invulnTimerSec > 0 || amount <= 0) {
       return false;
     }
+    if (this._kineticShieldReady) {
+      this.triggerKineticShieldBlock(amount);
+      return false;
+    }
+
+    const dr = clamp(this._modifiers.damageReduction, 0, MAX_DAMAGE_REDUCTION);
+    const effectiveAmount =
+      dr > 0 ? Math.max(1, Math.round(amount * (1 - dr))) : amount;
+
     const prevHp = this.player.hp;
     const minHp = this._stressImmortal ? 1 : 0;
-    this.player.hp = Math.max(minHp, prevHp - amount);
+    this.player.hp = Math.max(minHp, prevHp - effectiveAmount);
     const appliedDamage = Math.max(0, prevHp - this.player.hp);
     this.player.invulnTimerSec = PLAYER_INVULN_DURATION_SEC;
 
@@ -1739,8 +3025,10 @@ export class PhysicsWorld implements WaveWorldPort {
     }
 
     if (!this._stressImmortal && this.player.hp <= 0) {
-      this.player.dead = true;
-      this.disableFighterMotors(this.player);
+      if (!this.tryTriggerPlayerRevive(false)) {
+        this.player.dead = true;
+        this.disableFighterMotors(this.player);
+      }
     }
     return true;
   }
@@ -1826,10 +3114,15 @@ export class PhysicsWorld implements WaveWorldPort {
       const speedScale = clamp(relSpeed / 3.5, 1.0, 2.8);
       const impulseMag =
         WEAPON_KNOCKBACK_IMPULSE * speedScale * this.activeWeaponKnockbackMult;
-      const isCrit =
+      const speedCrit =
         relSpeed >= CRIT_IMPACT_SPEED_MPS ||
         (this.activeWeaponId === 'war_hammer' &&
           relSpeed >= CRIT_WAR_HAMMER_SPEED_MPS);
+      const bonusCrit =
+        !speedCrit &&
+        this._modifiers.bonusCritChance > 0 &&
+        this.nextRand() < this._modifiers.bonusCritChance;
+      const isCrit = speedCrit || bonusCrit;
       let damage = 0;
       if (this.arenaMode === 'combat') {
         const baseScaled = this.computeWeaponDamage(relSpeed);
@@ -1850,6 +3143,115 @@ export class PhysicsWorld implements WaveWorldPort {
         isCrit,
       );
       const killedTarget = !wasDead && targetFighter.dead;
+
+      if (
+        this.arenaMode === 'combat' &&
+        isCrit &&
+        !wasDead &&
+        damage > 0 &&
+        !this.player.dead &&
+        this._modifiers.critLifestealRatio > 0
+      ) {
+        const lsStack = clamp(
+          Math.round(this._modifiers.critLifestealRatio / 0.15),
+          1,
+          3,
+        );
+        const minHeal = CRIT_LIFESTEAL_MIN_HEAL_BY_STACK[lsStack];
+        const rawHeal = Math.max(
+          minHeal,
+          Math.round(damage * this._modifiers.critLifestealRatio),
+        );
+        const prevHp = this.player.hp;
+        this.player.hp = Math.min(this.player.maxHp, prevHp + rawHeal);
+        const actualHeal = this.player.hp - prevHp;
+        if (actualHeal > 0) {
+          const pPos = this.player.bodies.torso.getPosition();
+          this.pushSpecialEvent(
+            'lifesteal_heal',
+            pPos.x,
+            pPos.y,
+            0.5,
+            actualHeal,
+            this.player.fighterId,
+          );
+        }
+      }
+
+      if (
+        this.arenaMode === 'combat' &&
+        this._modifiers.chainLightningTargets > 0 &&
+        this._modifiers.chainLightningDamage > 0
+      ) {
+        const maxTargets = Math.min(
+          this._modifiers.chainLightningTargets,
+          this._lightningVisitedIds.length,
+        );
+        const arcDamage = this._modifiers.chainLightningDamage;
+        const arcRangeSq =
+          this._modifiers.chainLightningRangeM *
+          this._modifiers.chainLightningRangeM;
+        let visitedCount = 0;
+        let prevX = targetTorsoPos.x;
+        let prevY = targetTorsoPos.y;
+
+        for (let stepIdx = 0; stepIdx < maxTargets; stepIdx++) {
+          let bestEnemy: RagdollFighter | null = null;
+          let bestDistSq = arcRangeSq;
+
+          for (let eIdx = 0; eIdx < this._dummies.length; eIdx++) {
+            const candidate = this._dummies[eIdx];
+            if (
+              candidate.dead ||
+              candidate.fighterId === targetFighter.fighterId
+            ) {
+              continue;
+            }
+            let alreadyHit = false;
+            for (let v = 0; v < visitedCount; v++) {
+              if (this._lightningVisitedIds[v] === candidate.fighterId) {
+                alreadyHit = true;
+                break;
+              }
+            }
+            if (alreadyHit) {
+              continue;
+            }
+            const cPos = candidate.bodies.torso.getPosition();
+            const ldx = cPos.x - prevX;
+            const ldy = cPos.y - prevY;
+            const dSq = ldx * ldx + ldy * ldy;
+            if (dSq <= bestDistSq) {
+              bestDistSq = dSq;
+              bestEnemy = candidate;
+            }
+          }
+
+          if (bestEnemy === null) {
+            break;
+          }
+
+          this._lightningVisitedIds[visitedCount] = bestEnemy.fighterId;
+          visitedCount += 1;
+
+          const bPos = bestEnemy.bodies.torso.getPosition();
+          const bdx = bPos.x - prevX;
+          const bdy = bPos.y - prevY;
+          const bLen = Math.hypot(bdx, bdy);
+          const lDirX = bLen > 0.0001 ? bdx / bLen : 1;
+          this.applyDamageToEnemy(
+            bestEnemy,
+            arcDamage,
+            lDirX * 2.5,
+            1.5,
+            bPos.x,
+            bPos.y,
+          );
+          this.pushLightningArc(prevX, prevY, bPos.x, bPos.y);
+          prevX = bPos.x;
+          prevY = bPos.y;
+        }
+      }
 
       targetFighter.hitCooldownSec = this.activeWeaponHitCooldownSec;
 
@@ -2084,6 +3486,9 @@ export class PhysicsWorld implements WaveWorldPort {
       BOUNCE_PAD_COOLDOWN_SEC,
     );
     fighter.grounded = false;
+    if (fighter.isPlayer) {
+      fighter.airJumpsRemaining = this._modifiers.extraJumps;
+    }
 
     let padX = BOUNCE_PAD_DEFS[0].centerX;
     let padY = BOUNCE_PAD_DEFS[0].centerY + 0.18;
@@ -2109,9 +3514,9 @@ export class PhysicsWorld implements WaveWorldPort {
     fighter: RagdollFighter,
     worldX: number,
     worldY: number,
-  ): void {
+  ): boolean {
     if (fighter.dead) {
-      return;
+      return false;
     }
     if (fighter.isPlayer) {
       if (this._stressImmortal) {
@@ -2141,7 +3546,10 @@ export class PhysicsWorld implements WaveWorldPort {
             'center',
           );
         }
-        return;
+        return false;
+      }
+      if (this.tryTriggerPlayerRevive(true)) {
+        return true;
       }
       fighter.hp = 0;
       fighter.dead = true;
@@ -2158,6 +3566,7 @@ export class PhysicsWorld implements WaveWorldPort {
       fighter.fighterId,
       'center',
     );
+    return false;
   }
 
   private resolvePendingHazards(): void {
@@ -2211,13 +3620,19 @@ export class PhysicsWorld implements WaveWorldPort {
     }
 
     // 2. Spike pit kills from sensor contact events (only when torso isn't clearing overhead)
+    let skipPlayerSpikeFallback = false;
     for (let i = 0; i < this._pendingSpikeKillCount; i++) {
       const sk = this._pendingSpikeKills[i];
       const f = this.findFighterById(sk.fighterId);
       if (f !== null && !f.dead) {
+        if (f.isPlayer && skipPlayerSpikeFallback) {
+          continue;
+        }
         const torsoPos = f.bodies.torso.getPosition();
         if (torsoPos.y <= ARENA_FLOOR_Y_M + 1.35 * f.scale) {
-          this.killFighterBySpikePit(f, torsoPos.x, torsoPos.y);
+          if (this.killFighterBySpikePit(f, torsoPos.x, torsoPos.y)) {
+            skipPlayerSpikeFallback = true;
+          }
         }
       }
     }
@@ -2229,6 +3644,9 @@ export class PhysicsWorld implements WaveWorldPort {
     for (let i = 0; i < this._fighters.length; i++) {
       const f = this._fighters[i];
       if (f.dead) {
+        continue;
+      }
+      if (f.isPlayer && skipPlayerSpikeFallback) {
         continue;
       }
       const torsoPos = f.bodies.torso.getPosition();
@@ -2402,6 +3820,19 @@ export class PhysicsWorld implements WaveWorldPort {
 
   resetCombatRun(): void {
     this._stressImmortal = false;
+    resetUpgradeModifiersInPlace(this._modifiers);
+    this._kineticShieldReady = false;
+    this._kineticShieldTimerSec = 0;
+    this._reviveUsedThisRun = false;
+    this._hpRegenAccum = 0;
+    this._inExplosiveKillBlast = false;
+    this._pendingSlashSwing = false;
+    this._projMinX = -DEFAULT_PROJECTILE_BOUND_PAD_M;
+    this._projMaxX = ARENA_WIDTH_M + DEFAULT_PROJECTILE_BOUND_PAD_M;
+    this._projMinY = -DEFAULT_PROJECTILE_BOUND_PAD_M;
+    this._projMaxY = ARENA_HEIGHT_M + DEFAULT_PROJECTILE_BOUND_PAD_M;
+    this._projectilePool.releaseAll();
+
     this._pendingImpactCount = 0;
     this._pendingBarrelHitCount = 0;
     this._pendingBounceCount = 0;
@@ -2420,6 +3851,8 @@ export class PhysicsWorld implements WaveWorldPort {
     this._stepOutput.damageEventCount = 0;
     this._stepOutput.corpseFreezeCount = 0;
     this._stepOutput.swingTriggeredThisStep = false;
+    this._stepOutput.lightningArcCount = 0;
+    this._stepOutput.specialEventCount = 0;
 
     for (let i = 0; i < this._dummies.length; i++) {
       destroyRagdoll(this.world, this._dummies[i]);
@@ -2430,6 +3863,9 @@ export class PhysicsWorld implements WaveWorldPort {
     this.nextFighterId = 2;
     this.lastSpawnedFighter = null;
 
+    this.player.maxHp = PLAYER_MAX_HP;
+    this.player.hp = PLAYER_MAX_HP;
+    this.syncWeaponStatsAndBody(true);
     this.resetFighterToSpawn(this.player);
     this.respawnBarrels();
   }
@@ -2441,6 +3877,8 @@ export class PhysicsWorld implements WaveWorldPort {
     }
 
     this._stressImmortal = false;
+    this._pendingSlashSwing = false;
+    this._projectilePool.releaseAll();
     this._pendingImpactCount = 0;
     this._pendingBarrelHitCount = 0;
     this._pendingBounceCount = 0;
@@ -2459,6 +3897,8 @@ export class PhysicsWorld implements WaveWorldPort {
     this._stepOutput.damageEventCount = 0;
     this._stepOutput.corpseFreezeCount = 0;
     this._stepOutput.swingTriggeredThisStep = false;
+    this._stepOutput.lightningArcCount = 0;
+    this._stepOutput.specialEventCount = 0;
 
     for (let i = 0; i < this._fighters.length; i++) {
       this.resetFighterToSpawn(this._fighters[i]);
@@ -2478,12 +3918,16 @@ export class PhysicsWorld implements WaveWorldPort {
     this.resetBody(f.bodies.rightLeg, sx + 0.18 * s, sy - 0.86 * s);
     if (f.weaponBody !== null) {
       const weaponOffsetY =
-        f.isPlayer && this.activeWeaponId !== 'knight_sword'
+        f.isPlayer &&
+        (this.activeWeaponId !== 'knight_sword' ||
+          Math.abs(this._modifiers.weaponScaleMult - 1) > 1e-5)
           ? -(0.32 * s + this.activeWeaponReachM * 0.42)
           : -0.8 * s;
       this.resetBody(f.weaponBody, sx + 0.36 * s, sy + weaponOffsetY);
     }
 
+    const isBoss =
+      f.archetype !== null && ENEMY_ARCHETYPES[f.archetype].isBoss;
     f.hp = f.maxHp;
     f.dead = false;
     f.deathTimerSec = 0;
@@ -2502,6 +3946,14 @@ export class PhysicsWorld implements WaveWorldPort {
     f.swingDir = 1;
     f.smoothedAimAngleRad = 0;
     f.aimInitialized = false;
+    f.stunTimerSec = 0;
+    f.airJumpsRemaining = f.isPlayer ? this._modifiers.extraJumps : 0;
+    f.bossActionState = 'idle';
+    f.bossActionKind = 'none';
+    f.bossActionTimerSec = 0;
+    f.bossCooldownSec = isBoss ? BOSS_INITIAL_COOLDOWN_SEC : 0;
+    f.bossAttackCursor = 0;
+    f.bossChargeDir = 1;
   }
 
   private resetBody(body: planck.Body, x: number, y: number): void {

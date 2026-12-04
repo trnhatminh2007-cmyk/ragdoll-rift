@@ -300,7 +300,7 @@ export const ENEMY_ARCHETYPES: Record<EnemyArchetypeId, EnemyArchetypeConfig> = 
     baseHp: 180,
     baseDamage: 14,
     scale: 1.65,
-    massScale: 3.8,
+    massScale: 5.0,
     moveSpeedMps: 2.6,
     hopIntervalSec: 0,
     hopImpulse: 0,
@@ -425,3 +425,116 @@ export const HAZARD_PALETTE = {
   SUPPLY_BOMB_PRIMARY: 0x00e5ff,
   SUPPLY_BOMB_ACCENT: 0xfff176,
 } as const;
+
+// Week 5: Roguelite Upgrade Cards & Draft Core
+export const MAX_UPGRADE_CARDS = 16;
+export const MAX_CARD_STACKS = 3;
+export const DRAFT_TRIGGER_WAVES: readonly number[] = [2, 4, 6, 8] as const;
+export const DRAFT_CARDS_OFFERED = 3;
+export const DEFENSE_PITY_THRESHOLD = 3;
+export const MAX_REROLLS_PER_DRAFT = 1;
+export const MAX_DAMAGE_REDUCTION = 0.6;
+
+export const GIANT_WEAPON_SCALE_MULT_BY_STACK: readonly number[] = [1.0, 1.45, 1.9, 2.35] as const;
+export const SPLIT_STRIKE_DMG_RATIO_BY_STACK: readonly number[] = [0, 0.45, 0.6, 0.75] as const;
+export const CRIT_LIFESTEAL_RATIO_BY_STACK: readonly number[] = [0, 0.15, 0.3, 0.45] as const;
+export const CRIT_LIFESTEAL_MIN_HEAL_BY_STACK: readonly number[] = [0, 2, 4, 6] as const;
+export const CHAIN_LIGHTNING_TARGETS_BY_STACK: readonly number[] = [0, 1, 2, 3] as const;
+export const CHAIN_LIGHTNING_DAMAGE_BY_STACK: readonly number[] = [0, 10, 18, 26] as const;
+export const CHAIN_LIGHTNING_RANGE_BY_STACK: readonly number[] = [0, 4.5, 5.5, 6.5] as const;
+export const CRIT_RATE_BONUS_BY_STACK: readonly number[] = [0, 0.15, 0.3, 0.45] as const;
+export const EXPLOSIVE_KILL_DAMAGE_BY_STACK: readonly number[] = [0, 18, 30, 42] as const;
+export const EXPLOSIVE_KILL_RADIUS_BY_STACK: readonly number[] = [0, 3.2, 4.0, 4.8] as const;
+export const EXPLOSIVE_KILL_IMPULSE_BY_STACK: readonly number[] = [0, 16, 22, 28] as const;
+
+export const KINETIC_SHIELD_COOLDOWN_BY_STACK: readonly number[] = [0, 8.0, 6.0, 4.5] as const;
+export const KINETIC_SHIELD_REFLECT_IMPULSE_BY_STACK: readonly number[] = [0, 18, 24, 30] as const;
+export const KINETIC_SHIELD_REFLECT_RADIUS_M = 3.5;
+export const MAX_HP_BONUS_FRACTION_BY_STACK: readonly number[] = [0, 0.3, 0.6, 0.9] as const;
+export const HP_REGEN_PER_SEC_BY_STACK: readonly number[] = [0, 2.0, 4.0, 6.0] as const;
+export const DAMAGE_REDUCTION_BY_STACK: readonly number[] = [0, 0.15, 0.3, 0.45] as const;
+export const REVIVE_HP_FRACTION_BY_STACK: readonly number[] = [0, 0.35, 0.55, 0.75] as const;
+export const REVIVE_INVULN_DURATION_SEC = 1.5;
+export const REVIVE_SHOCKWAVE_RADIUS_M = 6.0;
+export const REVIVE_SHOCKWAVE_DAMAGE = 30;
+export const REVIVE_SHOCKWAVE_IMPULSE = 30;
+
+export const LOW_GRAVITY_SCALE_BY_STACK: readonly number[] = [1.0, 0.8, 0.65, 0.5] as const;
+export const COOLDOWN_MULT_BY_STACK: readonly number[] = [1.0, 0.8, 0.64, 0.512] as const;
+export const SWING_SPEED_MULT_BY_STACK: readonly number[] = [1.0, 1.12, 1.24, 1.36] as const;
+export const MAGNET_RADIUS_BY_STACK: readonly number[] = [0, 5.5, 8.5, 12.0] as const;
+export const MAGNET_SPEED_BY_STACK: readonly number[] = [0, 6.0, 9.0, 12.0] as const;
+export const XP_GOLD_MULT_BY_STACK: readonly number[] = [1.0, 1.5, 2.0, 2.5] as const;
+
+// Week 5: Pooled Projectiles
+export const MAX_ACTIVE_PROJECTILES = 32;
+export const SLASH_PROJECTILE_SPEED_MPS = 14.0;
+export const SLASH_PROJECTILE_RADIUS_M = 0.42;
+export const SLASH_PROJECTILE_IMPULSE = 12.0;
+export const SLASH_PROJECTILE_LIFE_SEC = 0.85;
+export const SLASH_PROJECTILE_FAN_RAD = 0.16;
+export const FIREBALL_PROJECTILE_SPEED_MPS = 8.5;
+export const FIREBALL_PROJECTILE_RADIUS_M = 0.35;
+export const FIREBALL_PROJECTILE_DAMAGE = 5;
+export const FIREBALL_PROJECTILE_IMPULSE = 8.0;
+export const FIREBALL_PROJECTILE_LIFE_SEC = 3.5;
+
+// Week 5: Boss Scaling, Telegraphs & Special Attacks
+export const ROGUELITE_BOSS_HP = {
+  boss_golem: 500,
+  boss_dragon: 1500,
+} as const;
+
+export const BOSS_TELEGRAPH_DURATION_SEC = 0.5;
+export const BOSS_INITIAL_COOLDOWN_SEC = 1.4;
+
+export const GOLEM_SPECIAL_COOLDOWN_SEC = 5.6;
+export const GOLEM_TELEGRAPH_MOVE_MULT = 0.25;
+export const GOLEM_SLAM_TRIGGER_RANGE_M = 4.2;
+export const GOLEM_SLAM_RADIUS_M = 3.2;
+export const GOLEM_SLAM_DAMAGE = 5;
+export const GOLEM_SLAM_KNOCKBACK_X = 13;
+export const GOLEM_SLAM_KNOCKBACK_Y = 10;
+export const GOLEM_SLAM_HIT_STOP_MS = 45;
+export const GOLEM_CHARGE_DURATION_SEC = 0.65;
+export const GOLEM_CHARGE_SPEED_MPS = 8.5;
+export const GOLEM_CHARGE_HIT_RANGE_M = 1.95;
+export const GOLEM_CHARGE_DAMAGE = 6;
+export const GOLEM_CHARGE_KNOCKBACK_X = 16;
+export const GOLEM_CHARGE_KNOCKBACK_Y = 7;
+export const GOLEM_CHARGE_LEAP_VX = 11.5;
+export const GOLEM_CHARGE_LEAP_VY = 11.5;
+export const GOLEM_PIT_LEAP_MARGIN_M = 1.4;
+
+export const DRAGON_DIVE_DURATION_SEC = 0.85;
+export const DRAGON_SPECIAL_COOLDOWN_SEC = 5.4;
+export const DRAGON_DIVE_SAFE_GUARD_SEC = 1.1;
+export const DRAGON_FIREBALL_COUNT = 2;
+export const DRAGON_FIREBALL_SPREAD_RAD = 0.18;
+export const DRAGON_ROAR_RADIUS_M = 5.8;
+export const DRAGON_ROAR_STUN_SEC = 0.8;
+export const DRAGON_ROAR_KNOCKBACK_IMPULSE = 6;
+
+// Week 5: Economy & Meta Tracking
+export const WAVE_CLEAR_BASE_GOLD = 25;
+export const WAVE_CLEAR_BASE_XP = 40;
+export const ENEMY_KILL_BASE_GOLD = 5;
+export const ENEMY_KILL_BASE_XP = 10;
+
+export function getWaveScaledHp(
+  archetype: EnemyArchetypeId,
+  wave: number,
+  rogueliteBossScaling = false,
+): number {
+  const cfg = ENEMY_ARCHETYPES[archetype];
+  if (cfg.isBoss) {
+    if (rogueliteBossScaling) {
+      return archetype === 'boss_golem'
+        ? ROGUELITE_BOSS_HP.boss_golem
+        : ROGUELITE_BOSS_HP.boss_dragon;
+    }
+    return cfg.baseHp;
+  }
+  const safeWave = Number.isFinite(wave) ? Math.max(1, Math.trunc(wave)) : 1;
+  return Math.round(cfg.baseHp * Math.pow(WAVE_HP_SCALE_BASE, safeWave - 1));
+}
