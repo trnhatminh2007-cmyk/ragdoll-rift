@@ -54,7 +54,7 @@ export const LEG_MASS_KG = 1.0;
 
 export const WEAPON_WIDTH_M = 0.18;
 export const WEAPON_HEIGHT_M = 1.15;
-export const WEAPON_MASS_KG = 0.9;
+export const WEAPON_MASS_KG = 0.65;
 
 // Joint limits (radians) & motor torques
 export const NECK_LIMIT_RAD = Math.PI / 4; // +/- 45 deg
@@ -62,8 +62,12 @@ export const NECK_MOTOR_TORQUE = 18;
 
 export const SHOULDER_LIMIT_RAD = (3 * Math.PI) / 4; // +/- 135 deg
 export const LEFT_ARM_MOTOR_TORQUE = 8;
-export const RIGHT_ARM_IDLE_TORQUE = 15;
-export const RIGHT_ARM_AIM_TORQUE = 75;
+export const RIGHT_ARM_IDLE_TORQUE = 40;
+export const RIGHT_ARM_AIM_TORQUE = 68;
+export const AIM_SMOOTHING_RATE = 24;
+export const WEAPON_PD_KP = 14;
+export const WEAPON_PD_KD = 0.22;
+export const WEAPON_MAX_MOTOR_SPEED = 22;
 
 export const HIP_LIMIT_RAD = Math.PI / 2; // +/- 90 deg
 export const BASE_LEG_MOTOR_TORQUE = 50;

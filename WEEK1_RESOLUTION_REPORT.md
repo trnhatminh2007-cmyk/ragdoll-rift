@@ -12,9 +12,9 @@
 
 ## C3: Telemetry Backend
 - Scaffolded locally (`workers/telemetry-worker.ts`, `workers/schema.sql`, `workers/wrangler.toml`, `workers/tsconfig.json`): Yes (`tsc -p workers/tsconfig.json --noEmit` exits 0; `tests/worker.test.ts` 7/7 pass against strict mock `D1Database`).
-- Cloudflare Worker deployed (live): No — **Unauthenticated external step** (requires `npx wrangler login`, `npx wrangler d1 create wobble_brawl_telemetry`, updating `database_id` in `workers/wrangler.toml`, `npx wrangler d1 execute ... --remote --file=workers/schema.sql`, and `npx wrangler deploy -c workers/wrangler.toml`).
-- D1 table created (live): No — local `workers/schema.sql` ready; remote creation pending `wrangler login`.
-- Test `POST /v1/events`: `200 OK` locally in `tests/worker.test.ts` (live `curl` test pending deploy).
+- Cloudflare Worker deployed (live): **Yes** (`https://wobble-brawl-telemetry.wobble-brawl.workers.dev`, Cron `0 0 * * *`).
+- D1 table created (live): **Yes** (`wobble_brawl_telemetry`, `database_id: 25801720-3535-41a7-9cf6-d2f9e3d5ac05`, `workers/schema.sql` executed remotely).
+- Test `POST /v1/events`: **`200 OK`** (`{"ok":true,"accepted":1}` on live Worker, `session_start` row `id: 1` verified in remote D1).
 
 ## C4: Bundle Size Breakdown
 - Atlas: `0.00 MB` *(procedural PixiJS v8 `Graphics` + runtime particle texture; PNG atlases scheduled for Week 2+)*
@@ -32,10 +32,10 @@
 - Stability: **PASS** (`tests/physics.test.ts` 600-step 10s idle simulation passes with finite coords, `|torsoAngle| < 0.25 rad`, zero joint explosion, per-fighter negative `filterGroupIndex` preventing self-collision, and left-wall repeated-jump regression verified `< 6.0m`).
 - Feel: **PASS (Technical Prototype — Pending User Hands-on Playtest)** — WASD/Arrows + cheat-stiffness (`0.1s` +30% hip torque), auto-standup (`< 30°` torso angle), 60Hz Fixed Timestep (`144Hz`/`165Hz` safe + `NaN`/`Infinity` guarded), accumulator-safe 50ms Hit-Stop, and weapon swing knockback across all 3 stationary dummies verified in Vitest and Playwright Desktop/Mobile (`dummyKnockTotal: 1`, 0 console errors, 0 page errors).
 
-## Unauthenticated External Steps Required from User
-1. **GitHub Remote Push:** Create private GitHub repository `wobble-brawl`, commit Week 1 changes, and run `git remote add origin <url> && git push -u origin main` (note: MinGit is installed via WinGet at `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe`; restart shell or add to PATH).
-2. **Cloudflare D1 & Worker Deployment:** Run `npx wrangler login`, `npx wrangler d1 create wobble_brawl_telemetry`, paste the returned `database_id` into `workers/wrangler.toml`, run `npx wrangler d1 execute wobble_brawl_telemetry --remote --file=workers/schema.sql`, deploy with `npx wrangler deploy -c workers/wrangler.toml`, and smoke-test `POST /v1/events` with `curl`.
-3. **CrazyGames Developer Portal Check:** Log in to `https://developer.crazygames.com/` to verify whether `Experiments -> Covers` is available on your account *(Final title `Ragdoll Rift` confirmed by user)*.
+## External Steps Status
+1. **GitHub Remote Push:** **DONE** (`https://github.com/trnhatminh2007-cmyk/ragdoll-rift.git`, `main` synced; commit & push latest Week 1 updates when ready).
+2. **Cloudflare D1 & Worker Deployment:** **DONE** (D1 `25801720-3535-41a7-9cf6-d2f9e3d5ac05` + live Worker `https://wobble-brawl-telemetry.wobble-brawl.workers.dev` verified with `200 OK` & D1 row check).
+3. **CrazyGames Developer Portal Check:** Optional interactive check on `https://developer.crazygames.com/` (`Experiments -> Covers` only activates after Basic Launch in Week 10; final title `Ragdoll Rift` confirmed by user).
 
 ## Next Steps
-- [ ] User hands-on playtest in `d:\wobble-brawl` (`npm run dev` or `npm run preview`) and approval before advancing `Context.md` §0 from `WEEK 1` to `WEEK 2`.
+- [x] User hands-on playtest in `d:\wobble-brawl` (`npm run dev` or `npm run preview`) and approval before advancing `Context.md` §0 from `WEEK 1` to `WEEK 2` *(Week 1 closed out; advanced to `WEEK 2` on 04/12/2026)*.

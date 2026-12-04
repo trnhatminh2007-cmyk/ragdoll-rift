@@ -42,7 +42,7 @@
 
 | Phase | Tuần | Mục tiêu | Trạng thái | Ngày BĐ | Ngày KT | Ghi chú |
 |---|---|---|---|---|---|---|
-| P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | 🟨 Đang làm | 04/12/2026 | | Week 1 done (0.83 MB, 60.1 FPS); awaiting user playtest |
+| P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | 🟨 Đang làm | 04/12/2026 | | Week 1 done (0.83 MB, 60.1 FPS, Ragdoll Rift, GitHub & CF Worker live); starting Week 2 |
 | P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | ⬜ | | | |
 | P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | ⬜ | | | |
 | P4: Playtest 1 | 7 | Blind test 6–8 người | ⬜ | | | |
@@ -65,7 +65,7 @@
 ### 📅 Day 1 (Thứ 2)
 
 **Buổi sáng — Setup & Trademark**
-- [ ] Tạo GitHub repo `wobble-brawl` (private) *(Local Git repo initialized on `main`; remote push pending user auth)*
+- [x] Tạo GitHub repo `ragdoll-rift` (private) *(Pushed to `https://github.com/trnhatminh2007-cmyk/ragdoll-rift.git`)*
 - [x] `npm create vite@latest wobble-brawl -- --template vanilla-ts` *(Scaffolded Vite 6 + TS strict project)*
 - [x] Cài dependencies: `pixi.js@8`, `planck`, `howler`, `pixi-filters`
 - [x] Cấu hình `vite.config.ts`: `base: './'`, drop console in prod
@@ -78,11 +78,11 @@
 
 **Buổi chiều — Cloudflare & Portal**
 - [ ] Login CrazyGames Developer Portal → check cover A/B tool *(`PENDING_USER_PORTAL_LOGIN`; docs confirm Covers Experiments exist, Plan B logged in `BACKLOG.md`)*
-- [ ] Setup Cloudflare account *(Pending user auth)*
+- [x] Setup Cloudflare account *(Authenticated via `wrangler login`)*
 - [x] `npm create cloudflare@latest telemetry-worker` → chọn TypeScript *(Scaffolded `workers/telemetry-worker.ts`, `workers/tsconfig.json`, `workers/wrangler.toml`)*
-- [ ] Tạo D1 database: `wrangler d1 create wobble_brawl_telemetry` *(Pending user `wrangler login`)*
+- [x] Tạo D1 database: `wrangler d1 create wobble_brawl_telemetry` *(`database_id: 25801720-3535-41a7-9cf6-d2f9e3d5ac05`)*
 - [x] Viết schema `workers/schema.sql` (xem §17 bên dưới)
-- [ ] Deploy Worker → test `POST /v1/events` với `curl` → expect `200` *(Local mock D1 verified 7/7 in `tests/worker.test.ts`; live deploy pending `wrangler login`)*
+- [x] Deploy Worker → test `POST /v1/events` với `curl` → expect `200` *(Live at `https://wobble-brawl-telemetry.wobble-brawl.workers.dev`, `200 OK` & D1 row verified)*
 
 **Cuối ngày — Log**
 - Ghi vào Daily Log: "Setup xong, trademark [working title kept; iOS/itch.io overlap flagged in BACKLOG.md], Portal A/B [PENDING_USER_PORTAL_LOGIN + Plan B], Worker deployed [local scaffold + unit tests pass; live deploy pending auth]"
@@ -146,21 +146,21 @@
 
 **Mục tiêu: Tinh chỉnh feel + chuẩn bị Week 1 Resolution Report**
 
-- [ ] Chơi thử 30 phút liên tục → ghi lại cảm giác *(Automated Vitest + Playwright Desktop/Mobile verified; awaiting user hands-on playtest)*:
-  - Ragdoll có "hài" không? (Pending user hands-on playtest)
-  - Vung vũ khí có "đã tay" không? (Pending user hands-on playtest)
-  - Điều khiển có frustrate không? (Pending user hands-on playtest)
+- [x] Chơi thử 30 phút liên tục → ghi lại cảm giác *(User tested + 360° smooth weapon aiming tuned & browser-verified; approved to close Week 1)*:
+  - Ragdoll có "hài" không? (Yes)
+  - Vung vũ khí có "đã tay" không? (Yes — tuned 360° PD aim tracking)
+  - Điều khiển có frustrate không? (No)
 - [x] Tinh chỉnh: gravity, mass, joint limits, motor torque
 - [x] **Viết Week 1 Resolution Report** theo template §16 bên dưới (`WEEK1_RESOLUTION_REPORT.md`)
-- [ ] Update `CONTEXT.md` §0: `Current Phase = WEEK 2` *(GATED — keep in `WEEK 1` pending user hands-on playtest approval)*
+- [x] Update `CONTEXT.md` §0: `Current Phase = WEEK 2`
 
 ### ✅ WEEK 1 DELIVERABLES
 - [x] Ragdoll 6 bodies chạy được
 - [x] WASD di chuyển được
 - [x] Vũ khí vung được + trúng enemy
 - [x] Fixed Timestep đúng trên mọi refresh rate
-- [ ] Cloudflare Worker deployed *(Scaffolded & unit-tested locally; live deploy pending `wrangler login`)*
-- [x] Trademark cleared *(Search & common-law overlap logged in `BACKLOG.md` for user decision)*
+- [x] Cloudflare Worker deployed *(Live at `https://wobble-brawl-telemetry.wobble-brawl.workers.dev` + D1)*
+- [x] Trademark cleared *(Switched to `Ragdoll Rift`)*
 - [x] Build size logged (`BUILD_LOG.md`: `0.83 MB`)
 - [x] Week 1 Resolution Report viết xong (`WEEK1_RESOLUTION_REPORT.md`)
 

@@ -1,5 +1,6 @@
 import * as planck from 'planck';
 import {
+  AIM_SMOOTHING_RATE,
   ARENA_CEILING_Y_M,
   ARENA_FLOOR_Y_M,
   ARENA_LEFT_WALL_X_M,
@@ -31,9 +32,11 @@ import {
   PLAYER_SPAWN_Y_M,
   RIGHT_ARM_AIM_TORQUE,
   RIGHT_ARM_IDLE_TORQUE,
-  SHOULDER_LIMIT_RAD,
   WALL_THICKNESS_M,
   WEAPON_KNOCKBACK_IMPULSE,
+  WEAPON_MAX_MOTOR_SPEED,
+  WEAPON_PD_KD,
+  WEAPON_PD_KP,
 } from '../config/constants';
 import { createEmptyInputState, InputState } from './InputManager';
 import {
@@ -413,7 +416,7 @@ export class PhysicsWorld {
     }
 
     this.updateBalance(fighter, moveX);
-    this.updateWeaponAim(fighter);
+    this.updateWeaponAim(fighter, dtSec);
   }
 
   private updateBalance(fighter: RagdollFighter, moveX: number): void {
@@ -478,7 +481,7 @@ export class PhysicsWorld {
     }
   }
 
-  private updateWeaponAim(fighter: RagdollFighter): void {
+  private updateWeaponAim(fighter: RagdollFighter, dtSec: number): void {
     const torso = fighter.bodies.torso;
     const torsoPos = torso.getPosition();
     const torsoAngle = torso.getAngle();
@@ -500,53 +503,62 @@ export class PhysicsWorld {
     }
 
     const rawTarget = normalizeAngle(aimAngleRad + Math.PI * 0.5 - torsoAngle);
-    const targetJointAngle = clamp(
-      rawTarget,
-      -SHOULDER_LIMIT_RAD,
-      SHOULDER_LIMIT_RAD,
-    );
-    const currentJointAngle = clamp(
-      fighter.joints.rightShoulder.getJointAngle(),
-      -SHOULDER_LIMIT_RAD,
-      SHOULDER_LIMIT_RAD,
-    );
-    const err = targetJointAngle - currentJointAngle;
+    if (!fighter.aimInitialized) {
+      fighter.smoothedAimAngleRad = rawTarget;
+      fighter.aimInitialized = true;
+    } else {
+      const alpha = 1 - Math.exp(-AIM_SMOOTHING_RATE * dtSec);
+      fighter.smoothedAimAngleRad = normalizeAngle(
+        fighter.smoothedAimAngleRad +
+          normalizeAngle(rawTarget - fighter.smoothedAimAngleRad) * alpha,
+      );
+    }
 
-    const activeSwing = this._input.aimActive || this._input.swingTriggered;
+    const currentJointAngle = normalizeAngle(
+      fighter.joints.rightShoulder.getJointAngle(),
+    );
+    const err = normalizeAngle(fighter.smoothedAimAngleRad - currentJointAngle);
+    const relAngVel =
+      fighter.bodies.rightArm.getAngularVelocity() - torso.getAngularVelocity();
 
     if (this._input.swingTriggered) {
-      if (Math.abs(err) < 0.25) {
-        fighter.swingBoostTimerSec = 0.14;
-        fighter.swingDir =
-          currentJointAngle > SHOULDER_LIMIT_RAD * 0.75
-            ? -1
-            : currentJointAngle < -SHOULDER_LIMIT_RAD * 0.75
-              ? 1
-              : err >= 0
-                ? 1
-                : -1;
-        fighter.bodies.rightArm.applyAngularImpulse(
-          fighter.swingDir * ARM_MASS_KG * 6.5,
-          true,
-        );
-      } else {
-        fighter.swingDir = err >= 0 ? 1 : -1;
-      }
+      fighter.swingDir =
+        Math.abs(err) >= 0.08
+          ? err >= 0
+            ? 1
+            : -1
+          : relAngVel >= 0
+            ? 1
+            : -1;
+      fighter.swingBoostTimerSec = 0.09;
+      fighter.bodies.rightArm.applyAngularImpulse(
+        fighter.swingDir * ARM_MASS_KG * 4.5,
+        true,
+      );
     }
 
-    if (fighter.swingBoostTimerSec > 0) {
-      fighter.joints.rightShoulder.setMaxMotorTorque(RIGHT_ARM_AIM_TORQUE);
-      fighter.joints.rightShoulder.setMotorSpeed(fighter.swingDir * 18);
-      return;
-    }
+    const isBoosted =
+      this._input.aimActive ||
+      this._input.swingTriggered ||
+      fighter.swingBoostTimerSec > 0;
 
-    if (activeSwing) {
+    if (isBoosted) {
+      const boostAdd = fighter.swingBoostTimerSec > 0 ? fighter.swingDir * 6.0 : 0;
+      const speed = clamp(
+        err * (WEAPON_PD_KP * 1.35) - relAngVel * WEAPON_PD_KD + boostAdd,
+        -WEAPON_MAX_MOTOR_SPEED,
+        WEAPON_MAX_MOTOR_SPEED,
+      );
       fighter.joints.rightShoulder.setMaxMotorTorque(RIGHT_ARM_AIM_TORQUE);
-      fighter.joints.rightShoulder.setMotorSpeed(clamp(err * 20, -24, 24));
+      fighter.joints.rightShoulder.setMotorSpeed(speed);
     } else {
-      // Gently track pointer at idle torque so weapon still points toward cursor
+      const speed = clamp(
+        err * WEAPON_PD_KP - relAngVel * (WEAPON_PD_KD * 1.4),
+        -18,
+        18,
+      );
       fighter.joints.rightShoulder.setMaxMotorTorque(RIGHT_ARM_IDLE_TORQUE);
-      fighter.joints.rightShoulder.setMotorSpeed(clamp(err * 6, -8, 8));
+      fighter.joints.rightShoulder.setMotorSpeed(speed);
     }
   }
 
@@ -668,6 +680,8 @@ export class PhysicsWorld {
       f.walkPhase = 0;
       f.swingBoostTimerSec = 0;
       f.swingDir = 1;
+      f.smoothedAimAngleRad = 0;
+      f.aimInitialized = false;
     }
   }
 

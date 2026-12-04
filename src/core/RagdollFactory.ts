@@ -101,6 +101,8 @@ export interface RagdollFighter {
   walkPhase: number;
   swingBoostTimerSec: number;
   swingDir: number;
+  smoothedAimAngleRad: number;
+  aimInitialized: boolean;
 }
 
 export interface CreateRagdollOptions {
@@ -316,7 +318,7 @@ export function createRagdoll(
     world,
     new planck.RevoluteJoint(
       {
-        enableLimit: true,
+        enableLimit: !withWeapon,
         lowerAngle: -SHOULDER_LIMIT_RAD,
         upperAngle: SHOULDER_LIMIT_RAD,
         enableMotor: true,
@@ -436,5 +438,7 @@ export function createRagdoll(
     walkPhase: 0,
     swingBoostTimerSec: 0,
     swingDir: 1,
+    smoothedAimAngleRad: 0,
+    aimInitialized: false,
   };
 }

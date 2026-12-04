@@ -5,7 +5,7 @@ compatibility_date = "2025-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "wobble_brawl_telemetry"
-database_id = "PLACEHOLDER_D1_DATABASE_ID"
+database_id = "25801720-3535-41a7-9cf6-d2f9e3d5ac05"
 
 [triggers]
 crons = ["0 0 * * *"]

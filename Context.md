@@ -8,7 +8,7 @@
 ---
 
 ## 0. ACTIVE PROJECT STATE (CHECK BEFORE EVERY TASK)
-- **Current Phase:** `WEEK 1 — Core Prototype & Validation` *(Update weekly)*
+- **Current Phase:** `WEEK 2 — Polish Feel & Gate Report` *(Updated after Week 1 close-out)*
 - **Next Gate:** `Week 2 Gate` (`Planck.js` ragdoll stability, `dist/` bundle `≤ 3.00 MB`, Dev FPS `≥ 58 FPS`).
 - **Scope Lock:** **STRICTLY LOCKED**. Do NOT add unscheduled features, extra languages, online servers, or >16 cards. Log any new ideas in `BACKLOG.md`.
 

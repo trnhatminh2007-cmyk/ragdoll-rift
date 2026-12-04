@@ -115,10 +115,10 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('keeps Context.md §0 gated in WEEK 1 pending playtest sign-off', () => {
+  it('tracks Context.md §0 at WEEK 2 gated behind Week 2 Gate (not WEEK 3 yet)', () => {
     const contextMd = rootConfigFiles['/Context.md'];
     expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 1\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 2\b/);
+    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 2\b/);
+    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 3\b/);
   });
 });

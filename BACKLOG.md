@@ -51,17 +51,14 @@ Per `Context.md` §3.C2, Week 1 through Full Launch is locked to **English (`EN`
 
 ---
 
-## 4. Week 1 External Account & Deployment Checklist (Pending Auth)
+## 4. Week 1 External Account & Deployment Checklist
 
-1. **GitHub Remote:** Create private repository `wobble-brawl` and push `main` (`git remote add origin <url> && git push -u origin main`).
-2. **Cloudflare D1 & Worker Deployment:**
-   - Authenticate Wrangler: `npx wrangler login`
-   - Create D1 database: `npx wrangler d1 create wobble_brawl_telemetry`
-   - Replace `PLACEHOLDER_D1_DATABASE_ID` in `workers/wrangler.toml` with the returned `database_id`
-   - Apply schema: `npx wrangler d1 execute wobble_brawl_telemetry --remote --file=workers/schema.sql`
-   - Deploy worker: `npx wrangler deploy -c workers/wrangler.toml`
-   - Smoke test: `curl -X POST https://<worker-subdomain>.workers.dev/v1/events -H "Content-Type: application/json" -d '{"session_id":"test-uuid","build_ver":"0.1.0","device":"desktop","event_name":"session_start"}'`
-3. **CrazyGames Developer Portal:** Log in to verify `Experiments -> Covers` availability on your developer account.
+1. **GitHub Remote — DONE:** Repository connected & pushed to `https://github.com/trnhatminh2007-cmyk/ragdoll-rift.git` (`main`).
+2. **Cloudflare D1 & Worker Deployment — DONE:**
+   - D1 Database: `wobble_brawl_telemetry` (`database_id: 25801720-3535-41a7-9cf6-d2f9e3d5ac05`)
+   - Live Worker URL: `https://wobble-brawl-telemetry.wobble-brawl.workers.dev` (Cron `0 0 * * *`)
+   - Verified: `GET /health` → `200 OK`, `POST /v1/events` → `200 OK` (`{"ok":true,"accepted":1}`), `session_start` row verified in remote D1.
+3. **CrazyGames Developer Portal:** Account creation/login on `https://developer.crazygames.com/` (Cover A/B Experiments activate post-publish; Plan B UTM test ready).
 
 ---
 
