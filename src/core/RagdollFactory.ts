@@ -6,6 +6,7 @@ import {
   BASE_LEG_MOTOR_TORQUE,
   COLLISION_CATEGORY,
   COLLISION_MASK,
+  type EnemyArchetypeId,
   HEAD_MASS_KG,
   HEAD_RADIUS_M,
   HIP_LIMIT_RAD,
@@ -15,6 +16,7 @@ import {
   LEG_WIDTH_M,
   NECK_LIMIT_RAD,
   NECK_MOTOR_TORQUE,
+  PLAYER_MAX_HP,
   RIGHT_ARM_IDLE_TORQUE,
   SHOULDER_LIMIT_RAD,
   TORSO_HEIGHT_M,
@@ -42,10 +44,18 @@ export const RAGDOLL_PART_NAMES: readonly RagdollPartName[] = [
   'rightLeg',
 ] as const;
 
+export type WorldFixturePart =
+  | 'ground'
+  | 'wall'
+  | 'spike_pit'
+  | 'bounce_pad'
+  | 'explosive_barrel';
+
 export interface FixtureTag {
   kind: 'fighter' | 'weapon' | 'world';
   fighterId: number;
-  part: RagdollPartName | 'weapon' | 'ground' | 'wall';
+  part: RagdollPartName | 'weapon' | WorldFixturePart;
+  hazardId?: string;
 }
 
 export function isFixtureTag(value: unknown): value is FixtureTag {
@@ -56,11 +66,15 @@ export function isFixtureTag(value: unknown): value is FixtureTag {
   const kind = obj.kind;
   const fighterId = obj.fighterId;
   const part = obj.part;
+  const hazardId = obj.hazardId;
 
   if (kind !== 'fighter' && kind !== 'weapon' && kind !== 'world') {
     return false;
   }
   if (typeof fighterId !== 'number' || !Number.isFinite(fighterId)) {
+    return false;
+  }
+  if (hazardId !== undefined && typeof hazardId !== 'string') {
     return false;
   }
   return (
@@ -72,7 +86,10 @@ export function isFixtureTag(value: unknown): value is FixtureTag {
     part === 'rightLeg' ||
     part === 'weapon' ||
     part === 'ground' ||
-    part === 'wall'
+    part === 'wall' ||
+    part === 'spike_pit' ||
+    part === 'bounce_pad' ||
+    part === 'explosive_barrel'
   );
 }
 
@@ -88,11 +105,25 @@ export interface RagdollJoints {
 export interface RagdollFighter {
   fighterId: number;
   isPlayer: boolean;
+  archetype: EnemyArchetypeId | null;
+  scale: number;
+  massScale: number;
   spawnX: number;
   spawnY: number;
   bodies: Record<RagdollPartName, planck.Body>;
   joints: RagdollJoints;
   weaponBody: planck.Body | null;
+  hp: number;
+  maxHp: number;
+  dead: boolean;
+  destroyed: boolean;
+  deathTimerSec: number;
+  invulnTimerSec: number;
+  attackCooldownSec: number;
+  bounceCooldownSec: number;
+  hopTimerSec: number;
+  diveTimerSec: number;
+  aiPhase: number;
   cheatStiffnessTimerSec: number;
   hitCooldownSec: number;
   jumpCooldownSec: number;
@@ -111,6 +142,15 @@ export interface CreateRagdollOptions {
   spawnX: number;
   spawnY: number;
   withWeapon: boolean;
+  archetype?: EnemyArchetypeId;
+  scale?: number;
+  massScale?: number;
+  maxHp?: number;
+  weaponSpec?: {
+    reachM: number;
+    widthM: number;
+    massKg: number;
+  };
 }
 
 export const RIGHT_SHOULDER_TORSO_LOCAL_X = 0.36;
@@ -144,6 +184,27 @@ export function createRagdoll(
   options: CreateRagdollOptions,
 ): RagdollFighter {
   const { fighterId, isPlayer, spawnX, spawnY, withWeapon } = options;
+  const scale =
+    options.scale !== undefined &&
+    Number.isFinite(options.scale) &&
+    options.scale > 0
+      ? options.scale
+      : 1.0;
+  const massScale =
+    options.massScale !== undefined &&
+    Number.isFinite(options.massScale) &&
+    options.massScale > 0
+      ? options.massScale
+      : 1.0;
+  const torqueScale = Math.max(0.6, massScale * scale);
+  const archetype = options.archetype ?? null;
+  const maxHp =
+    options.maxHp !== undefined && Number.isFinite(options.maxHp)
+      ? options.maxHp
+      : isPlayer
+        ? PLAYER_MAX_HP
+        : 10;
+
   const groupIndex = -fighterId;
   const categoryBits = isPlayer
     ? COLLISION_CATEGORY.PLAYER
@@ -153,6 +214,14 @@ export function createRagdoll(
   const linearDamping = 0.35;
   const angularDamping = 1.6;
 
+  const torsoW = TORSO_WIDTH_M * scale;
+  const torsoH = TORSO_HEIGHT_M * scale;
+  const headR = HEAD_RADIUS_M * scale;
+  const armW = ARM_WIDTH_M * scale;
+  const armH = ARM_HEIGHT_M * scale;
+  const legW = LEG_WIDTH_M * scale;
+  const legH = LEG_HEIGHT_M * scale;
+
   // Torso
   const torso = world.createDynamicBody({
     position: new planck.Vec2(spawnX, spawnY),
@@ -161,29 +230,26 @@ export function createRagdoll(
     angularDamping,
     allowSleep: false,
   });
-  const torsoDensity = TORSO_MASS_KG / (TORSO_WIDTH_M * TORSO_HEIGHT_M);
-  torso.createFixture(
-    new planck.Box(TORSO_WIDTH_M * 0.5, TORSO_HEIGHT_M * 0.5),
-    {
-      density: torsoDensity,
-      friction: 0.45,
-      restitution: 0.05,
-      filterGroupIndex: groupIndex,
-      filterCategoryBits: categoryBits,
-      filterMaskBits: maskBits,
-      userData: { kind: 'fighter', fighterId, part: 'torso' } satisfies FixtureTag,
-    },
-  );
+  const torsoDensity = (TORSO_MASS_KG * massScale) / (torsoW * torsoH);
+  torso.createFixture(new planck.Box(torsoW * 0.5, torsoH * 0.5), {
+    density: torsoDensity,
+    friction: 0.45,
+    restitution: 0.05,
+    filterGroupIndex: groupIndex,
+    filterCategoryBits: categoryBits,
+    filterMaskBits: maskBits,
+    userData: { kind: 'fighter', fighterId, part: 'torso' } satisfies FixtureTag,
+  });
 
   // Head
   const head = world.createDynamicBody({
-    position: new planck.Vec2(spawnX, spawnY + HEAD_OFFSET_Y),
+    position: new planck.Vec2(spawnX, spawnY + HEAD_OFFSET_Y * scale),
     linearDamping,
     angularDamping,
     allowSleep: false,
   });
-  const headDensity = HEAD_MASS_KG / (Math.PI * HEAD_RADIUS_M * HEAD_RADIUS_M);
-  head.createFixture(new planck.Circle(HEAD_RADIUS_M), {
+  const headDensity = (HEAD_MASS_KG * massScale) / (Math.PI * headR * headR);
+  head.createFixture(new planck.Circle(headR), {
     density: headDensity,
     friction: 0.35,
     restitution: 0.1,
@@ -193,89 +259,89 @@ export function createRagdoll(
     userData: { kind: 'fighter', fighterId, part: 'head' } satisfies FixtureTag,
   });
 
-  const armDensity = ARM_MASS_KG / (ARM_WIDTH_M * ARM_HEIGHT_M);
+  const armDensity = (ARM_MASS_KG * massScale) / (armW * armH);
 
   // Left Arm
   const leftArm = world.createDynamicBody({
-    position: new planck.Vec2(spawnX - ARM_OFFSET_X, spawnY + ARM_OFFSET_Y),
+    position: new planck.Vec2(
+      spawnX - ARM_OFFSET_X * scale,
+      spawnY + ARM_OFFSET_Y * scale,
+    ),
     linearDamping: 0.25,
     angularDamping: 1.0,
     allowSleep: false,
   });
-  leftArm.createFixture(
-    new planck.Box(ARM_WIDTH_M * 0.5, ARM_HEIGHT_M * 0.5),
-    {
-      density: armDensity,
-      friction: 0.3,
-      restitution: 0.05,
-      filterGroupIndex: groupIndex,
-      filterCategoryBits: categoryBits,
-      filterMaskBits: maskBits,
-      userData: { kind: 'fighter', fighterId, part: 'leftArm' } satisfies FixtureTag,
-    },
-  );
+  leftArm.createFixture(new planck.Box(armW * 0.5, armH * 0.5), {
+    density: armDensity,
+    friction: 0.3,
+    restitution: 0.05,
+    filterGroupIndex: groupIndex,
+    filterCategoryBits: categoryBits,
+    filterMaskBits: maskBits,
+    userData: { kind: 'fighter', fighterId, part: 'leftArm' } satisfies FixtureTag,
+  });
 
   // Right Arm (weapon hand)
   const rightArm = world.createDynamicBody({
-    position: new planck.Vec2(spawnX + ARM_OFFSET_X, spawnY + ARM_OFFSET_Y),
+    position: new planck.Vec2(
+      spawnX + ARM_OFFSET_X * scale,
+      spawnY + ARM_OFFSET_Y * scale,
+    ),
     linearDamping: 0.25,
     angularDamping: 0.9,
     allowSleep: false,
   });
-  rightArm.createFixture(
-    new planck.Box(ARM_WIDTH_M * 0.5, ARM_HEIGHT_M * 0.5),
-    {
-      density: armDensity,
-      friction: 0.3,
-      restitution: 0.05,
-      filterGroupIndex: groupIndex,
-      filterCategoryBits: categoryBits,
-      filterMaskBits: maskBits,
-      userData: { kind: 'fighter', fighterId, part: 'rightArm' } satisfies FixtureTag,
-    },
-  );
+  rightArm.createFixture(new planck.Box(armW * 0.5, armH * 0.5), {
+    density: armDensity,
+    friction: 0.3,
+    restitution: 0.05,
+    filterGroupIndex: groupIndex,
+    filterCategoryBits: categoryBits,
+    filterMaskBits: maskBits,
+    userData: { kind: 'fighter', fighterId, part: 'rightArm' } satisfies FixtureTag,
+  });
 
-  const legDensity = LEG_MASS_KG / (LEG_WIDTH_M * LEG_HEIGHT_M);
+  const legDensity = (LEG_MASS_KG * massScale) / (legW * legH);
 
   // Left Leg
   const leftLeg = world.createDynamicBody({
-    position: new planck.Vec2(spawnX - LEG_OFFSET_X, spawnY + LEG_OFFSET_Y),
+    position: new planck.Vec2(
+      spawnX - LEG_OFFSET_X * scale,
+      spawnY + LEG_OFFSET_Y * scale,
+    ),
     linearDamping,
     angularDamping: 1.8,
     allowSleep: false,
   });
-  leftLeg.createFixture(
-    new planck.Box(LEG_WIDTH_M * 0.5, LEG_HEIGHT_M * 0.5),
-    {
-      density: legDensity,
-      friction: 0.45,
-      restitution: 0.02,
-      filterGroupIndex: groupIndex,
-      filterCategoryBits: categoryBits,
-      filterMaskBits: maskBits,
-      userData: { kind: 'fighter', fighterId, part: 'leftLeg' } satisfies FixtureTag,
-    },
-  );
+  leftLeg.createFixture(new planck.Box(legW * 0.5, legH * 0.5), {
+    density: legDensity,
+    friction: 0.45,
+    restitution: 0.02,
+    filterGroupIndex: groupIndex,
+    filterCategoryBits: categoryBits,
+    filterMaskBits: maskBits,
+    userData: { kind: 'fighter', fighterId, part: 'leftLeg' } satisfies FixtureTag,
+  });
 
   // Right Leg
   const rightLeg = world.createDynamicBody({
-    position: new planck.Vec2(spawnX + LEG_OFFSET_X, spawnY + LEG_OFFSET_Y),
+    position: new planck.Vec2(
+      spawnX + LEG_OFFSET_X * scale,
+      spawnY + LEG_OFFSET_Y * scale,
+    ),
     linearDamping,
     angularDamping: 1.8,
     allowSleep: false,
   });
-  rightLeg.createFixture(
-    new planck.Box(LEG_WIDTH_M * 0.5, LEG_HEIGHT_M * 0.5),
-    {
-      density: legDensity,
-      friction: 0.45,
-      restitution: 0.02,
-      filterGroupIndex: groupIndex,
-      filterCategoryBits: categoryBits,
-      filterMaskBits: maskBits,
-      userData: { kind: 'fighter', fighterId, part: 'rightLeg' } satisfies FixtureTag,
-    },
-  );
+  rightLeg.createFixture(new planck.Box(legW * 0.5, legH * 0.5), {
+    density: legDensity,
+    friction: 0.45,
+    restitution: 0.02,
+    filterGroupIndex: groupIndex,
+    filterCategoryBits: categoryBits,
+    filterMaskBits: maskBits,
+    userData: { kind: 'fighter', fighterId, part: 'rightLeg' } satisfies FixtureTag,
+  });
 
   // RevoluteJoints
   const neck = mustCreateJoint(
@@ -286,12 +352,12 @@ export function createRagdoll(
         lowerAngle: -NECK_LIMIT_RAD,
         upperAngle: NECK_LIMIT_RAD,
         enableMotor: true,
-        maxMotorTorque: NECK_MOTOR_TORQUE,
+        maxMotorTorque: NECK_MOTOR_TORQUE * torqueScale,
         motorSpeed: 0,
       },
       torso,
       head,
-      new planck.Vec2(spawnX, spawnY + NECK_TORSO_LOCAL_Y),
+      new planck.Vec2(spawnX, spawnY + NECK_TORSO_LOCAL_Y * scale),
     ),
   );
 
@@ -303,14 +369,14 @@ export function createRagdoll(
         lowerAngle: -SHOULDER_LIMIT_RAD,
         upperAngle: SHOULDER_LIMIT_RAD,
         enableMotor: true,
-        maxMotorTorque: LEFT_ARM_MOTOR_TORQUE,
+        maxMotorTorque: LEFT_ARM_MOTOR_TORQUE * torqueScale,
         motorSpeed: 0,
       },
       torso,
       leftArm,
       new planck.Vec2(
-        spawnX + LEFT_SHOULDER_TORSO_LOCAL_X,
-        spawnY + LEFT_SHOULDER_TORSO_LOCAL_Y,
+        spawnX + LEFT_SHOULDER_TORSO_LOCAL_X * scale,
+        spawnY + LEFT_SHOULDER_TORSO_LOCAL_Y * scale,
       ),
     ),
   );
@@ -323,14 +389,14 @@ export function createRagdoll(
         lowerAngle: -SHOULDER_LIMIT_RAD,
         upperAngle: SHOULDER_LIMIT_RAD,
         enableMotor: true,
-        maxMotorTorque: RIGHT_ARM_IDLE_TORQUE,
+        maxMotorTorque: RIGHT_ARM_IDLE_TORQUE * torqueScale,
         motorSpeed: 0,
       },
       torso,
       rightArm,
       new planck.Vec2(
-        spawnX + RIGHT_SHOULDER_TORSO_LOCAL_X,
-        spawnY + RIGHT_SHOULDER_TORSO_LOCAL_Y,
+        spawnX + RIGHT_SHOULDER_TORSO_LOCAL_X * scale,
+        spawnY + RIGHT_SHOULDER_TORSO_LOCAL_Y * scale,
       ),
     ),
   );
@@ -343,12 +409,15 @@ export function createRagdoll(
         lowerAngle: -HIP_LIMIT_RAD,
         upperAngle: HIP_LIMIT_RAD,
         enableMotor: true,
-        maxMotorTorque: BASE_LEG_MOTOR_TORQUE,
+        maxMotorTorque: BASE_LEG_MOTOR_TORQUE * torqueScale,
         motorSpeed: 0,
       },
       torso,
       leftLeg,
-      new planck.Vec2(spawnX - HIP_TORSO_LOCAL_X, spawnY + HIP_TORSO_LOCAL_Y),
+      new planck.Vec2(
+        spawnX - HIP_TORSO_LOCAL_X * scale,
+        spawnY + HIP_TORSO_LOCAL_Y * scale,
+      ),
     ),
   );
 
@@ -360,12 +429,15 @@ export function createRagdoll(
         lowerAngle: -HIP_LIMIT_RAD,
         upperAngle: HIP_LIMIT_RAD,
         enableMotor: true,
-        maxMotorTorque: BASE_LEG_MOTOR_TORQUE,
+        maxMotorTorque: BASE_LEG_MOTOR_TORQUE * torqueScale,
         motorSpeed: 0,
       },
       torso,
       rightLeg,
-      new planck.Vec2(spawnX + HIP_TORSO_LOCAL_X, spawnY + HIP_TORSO_LOCAL_Y),
+      new planck.Vec2(
+        spawnX + HIP_TORSO_LOCAL_X * scale,
+        spawnY + HIP_TORSO_LOCAL_Y * scale,
+      ),
     ),
   );
 
@@ -374,26 +446,34 @@ export function createRagdoll(
   let weaponJoint: planck.WeldJoint | null = null;
 
   if (withWeapon) {
+    const weaponW = options.weaponSpec?.widthM ?? WEAPON_WIDTH_M;
+    const weaponH = options.weaponSpec?.reachM ?? WEAPON_HEIGHT_M;
+    const weaponMass = options.weaponSpec?.massKg ?? WEAPON_MASS_KG;
+    const weaponOffsetY =
+      options.weaponSpec !== undefined
+        ? -(0.32 * scale + weaponH * 0.42)
+        : WEAPON_OFFSET_Y * scale;
+
     weaponBody = world.createDynamicBody({
-      position: new planck.Vec2(spawnX + ARM_OFFSET_X, spawnY + WEAPON_OFFSET_Y),
+      position: new planck.Vec2(
+        spawnX + ARM_OFFSET_X * scale,
+        spawnY + weaponOffsetY,
+      ),
       bullet: true,
       linearDamping: 0.15,
       angularDamping: 0.35,
       allowSleep: false,
     });
-    const weaponDensity = WEAPON_MASS_KG / (WEAPON_WIDTH_M * WEAPON_HEIGHT_M);
-    weaponBody.createFixture(
-      new planck.Box(WEAPON_WIDTH_M * 0.5, WEAPON_HEIGHT_M * 0.5),
-      {
-        density: weaponDensity,
-        friction: 0.2,
-        restitution: 0.25,
-        filterGroupIndex: groupIndex,
-        filterCategoryBits: COLLISION_CATEGORY.WEAPON,
-        filterMaskBits: COLLISION_MASK.WEAPON,
-        userData: { kind: 'weapon', fighterId, part: 'weapon' } satisfies FixtureTag,
-      },
-    );
+    const weaponDensity = weaponMass / (weaponW * weaponH);
+    weaponBody.createFixture(new planck.Box(weaponW * 0.5, weaponH * 0.5), {
+      density: weaponDensity,
+      friction: 0.2,
+      restitution: 0.25,
+      filterGroupIndex: groupIndex,
+      filterCategoryBits: COLLISION_CATEGORY.WEAPON,
+      filterMaskBits: COLLISION_MASK.WEAPON,
+      userData: { kind: 'weapon', fighterId, part: 'weapon' } satisfies FixtureTag,
+    });
 
     weaponJoint = mustCreateJoint(
       world,
@@ -404,7 +484,7 @@ export function createRagdoll(
         },
         rightArm,
         weaponBody,
-        new planck.Vec2(spawnX + ARM_OFFSET_X, spawnY - 0.32),
+        new planck.Vec2(spawnX + ARM_OFFSET_X * scale, spawnY - 0.32 * scale),
       ),
     );
   }
@@ -412,6 +492,9 @@ export function createRagdoll(
   return {
     fighterId,
     isPlayer,
+    archetype,
+    scale,
+    massScale,
     spawnX,
     spawnY,
     bodies: {
@@ -431,6 +514,17 @@ export function createRagdoll(
       weaponJoint,
     },
     weaponBody,
+    hp: maxHp,
+    maxHp,
+    dead: false,
+    destroyed: false,
+    deathTimerSec: 0,
+    invulnTimerSec: 0,
+    attackCooldownSec: 0,
+    bounceCooldownSec: 0,
+    hopTimerSec: 0,
+    diveTimerSec: 0,
+    aiPhase: fighterId * 0.85,
     cheatStiffnessTimerSec: 0,
     hitCooldownSec: 0,
     jumpCooldownSec: 0,
@@ -442,4 +536,106 @@ export function createRagdoll(
     smoothedAimAngleRad: 0,
     aimInitialized: false,
   };
+}
+
+export function destroyRagdoll(
+  world: planck.World,
+  fighter: RagdollFighter,
+): void {
+  if (fighter.destroyed) {
+    return;
+  }
+  fighter.destroyed = true;
+
+  if (fighter.joints.weaponJoint !== null) {
+    world.destroyJoint(fighter.joints.weaponJoint);
+    fighter.joints.weaponJoint = null;
+  }
+  world.destroyJoint(fighter.joints.neck);
+  world.destroyJoint(fighter.joints.leftShoulder);
+  world.destroyJoint(fighter.joints.rightShoulder);
+  world.destroyJoint(fighter.joints.leftHip);
+  world.destroyJoint(fighter.joints.rightHip);
+
+  if (fighter.weaponBody !== null) {
+    world.destroyBody(fighter.weaponBody);
+    fighter.weaponBody = null;
+  }
+  for (let i = 0; i < RAGDOLL_PART_NAMES.length; i++) {
+    world.destroyBody(fighter.bodies[RAGDOLL_PART_NAMES[i]]);
+  }
+}
+
+export function reconfigureFighterWeapon(
+  world: planck.World,
+  fighter: RagdollFighter,
+  reachM: number,
+  widthM: number,
+  massKg: number,
+): void {
+  if (fighter.destroyed || fighter.weaponBody === null) {
+    return;
+  }
+
+  if (fighter.joints.weaponJoint !== null) {
+    world.destroyJoint(fighter.joints.weaponJoint);
+    fighter.joints.weaponJoint = null;
+  }
+
+  const rightArm = fighter.bodies.rightArm;
+  const armPos = rightArm.getPosition();
+  const a = rightArm.getAngle();
+  const sinA = Math.sin(a);
+  const cosA = Math.cos(a);
+  const offsetAlongArm = 0.32 * fighter.scale + reachM * 0.42;
+
+  const weaponBody = fighter.weaponBody;
+  weaponBody.setTransform(
+    new planck.Vec2(
+      armPos.x + sinA * offsetAlongArm,
+      armPos.y - cosA * offsetAlongArm,
+    ),
+    a,
+  );
+  weaponBody.setLinearVelocity(rightArm.getLinearVelocity());
+  weaponBody.setAngularVelocity(rightArm.getAngularVelocity());
+
+  for (let f = weaponBody.getFixtureList(); f !== null; ) {
+    const next = f.getNext();
+    weaponBody.destroyFixture(f);
+    f = next;
+  }
+
+  const weaponDensity = massKg / (widthM * reachM);
+  weaponBody.createFixture(new planck.Box(widthM * 0.5, reachM * 0.5), {
+    density: weaponDensity,
+    friction: 0.2,
+    restitution: 0.25,
+    filterGroupIndex: -fighter.fighterId,
+    filterCategoryBits: COLLISION_CATEGORY.WEAPON,
+    filterMaskBits: COLLISION_MASK.WEAPON,
+    userData: {
+      kind: 'weapon',
+      fighterId: fighter.fighterId,
+      part: 'weapon',
+    } satisfies FixtureTag,
+  });
+  weaponBody.resetMassData();
+  weaponBody.setAwake(true);
+
+  const gripX = armPos.x + sinA * (0.32 * fighter.scale);
+  const gripY = armPos.y - cosA * (0.32 * fighter.scale);
+
+  fighter.joints.weaponJoint = mustCreateJoint(
+    world,
+    new planck.WeldJoint(
+      {
+        frequencyHz: 0,
+        dampingRatio: 0,
+      },
+      rightArm,
+      weaponBody,
+      new planck.Vec2(gripX, gripY),
+    ),
+  );
 }

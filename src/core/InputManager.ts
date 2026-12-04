@@ -10,6 +10,7 @@ export interface InputState {
   isTouchActive: boolean;
   pointerWorldX: number;
   pointerWorldY: number;
+  weaponSlotPressed: number; // 0 = none, 1 | 2 | 3
 }
 
 export function createEmptyInputState(): InputState {
@@ -23,6 +24,7 @@ export function createEmptyInputState(): InputState {
     isTouchActive: false,
     pointerWorldX: ARENA_WIDTH_M * 0.5,
     pointerWorldY: ARENA_HEIGHT_M * 0.5,
+    weaponSlotPressed: 0,
   };
 }
 
@@ -47,6 +49,10 @@ export class InputManager {
   private jumpQueued = false;
   private swingQueued = false;
   private resetQueued = false;
+  private weaponSlotQueued = 0;
+
+  private uiHitTest: ((clientX: number, clientY: number) => boolean) | null = null;
+  private readonly ignoredPointerIds = new Set<number>();
 
   private isTouchActive = false;
   private mouseAimActive = false;
@@ -113,6 +119,21 @@ export class InputManager {
           this.resetQueued = true;
         }
         break;
+      case 'Digit1':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.weaponSlotQueued = 1;
+        }
+        break;
+      case 'Digit2':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.weaponSlotQueued = 2;
+        }
+        break;
+      case 'Digit3':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.weaponSlotQueued = 3;
+        }
+        break;
       default:
         break;
     }
@@ -154,7 +175,24 @@ export class InputManager {
     }
   };
 
+  private isUiControlEvent(e: PointerEvent): boolean {
+    const target = (e.target ?? null) as
+      | { closest?: (selector: string) => unknown }
+      | null;
+    if (target != null && typeof target.closest === 'function') {
+      if (target.closest('[data-ui-control="true"]') != null) {
+        return true;
+      }
+    }
+    return this.uiHitTest?.(e.clientX, e.clientY) === true;
+  }
+
   private readonly onPointerDown = (e: PointerEvent): void => {
+    if (this.isUiControlEvent(e)) {
+      this.ignoredPointerIds.add(e.pointerId);
+      return;
+    }
+
     if (e.pointerType === 'touch') {
       this.isTouchActive = true;
       const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
@@ -186,6 +224,10 @@ export class InputManager {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
+    if (this.ignoredPointerIds.has(e.pointerId)) {
+      return;
+    }
+
     if (e.pointerType === 'touch') {
       this.isTouchActive = true;
       if (e.pointerId === this.leftPointerId) {
@@ -218,6 +260,11 @@ export class InputManager {
   };
 
   private readonly onPointerUp = (e: PointerEvent): void => {
+    if (this.ignoredPointerIds.has(e.pointerId)) {
+      this.ignoredPointerIds.delete(e.pointerId);
+      return;
+    }
+
     if (e.pointerType === 'touch') {
       if (e.pointerId === this.leftPointerId) {
         this.leftPointerId = null;
@@ -256,6 +303,8 @@ export class InputManager {
     this.touchAimActive = false;
     this.leftJumpTriggered = false;
     this.resetQueued = false;
+    this.weaponSlotQueued = 0;
+    this.ignoredPointerIds.clear();
   };
 
   constructor() {
@@ -275,6 +324,18 @@ export class InputManager {
     this.offsetX = offsetX;
     this.offsetY = offsetY;
     this.scalePxPerMeter = scalePxPerMeter > 0 ? scalePxPerMeter : PIXELS_PER_METER;
+  }
+
+  setUiHitTest(fn: ((clientX: number, clientY: number) => boolean) | null): void {
+    this.uiHitTest = fn;
+  }
+
+  queueWeaponSlot(slot: 1 | 2 | 3): void {
+    this.weaponSlotQueued = slot;
+  }
+
+  queueReset(): void {
+    this.resetQueued = true;
   }
 
   private updatePointerWorld(clientX: number, clientY: number): void {
@@ -328,6 +389,9 @@ export class InputManager {
     out.aimAngleRad = this.touchAimAngleRad;
     out.pointerWorldX = this.pointerWorldX;
     out.pointerWorldY = this.pointerWorldY;
+
+    out.weaponSlotPressed = this.weaponSlotQueued;
+    this.weaponSlotQueued = 0;
   }
 
   destroy(): void {

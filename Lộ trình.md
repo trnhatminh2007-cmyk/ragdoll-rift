@@ -43,7 +43,7 @@
 | Phase | Tuần | Mục tiêu | Trạng thái | Ngày BĐ | Ngày KT | Ghi chú |
 |---|---|---|---|---|---|---|
 | P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | ✅ Hoàn thành | 04/12/2026 | 04/12/2026 | Week 2 Gate GO PASS (`0.84 MB`, `60.06 FPS` 3 tiers, 36k-step PASS) |
-| P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | 🟨 Đang làm | 04/12/2026 | | Starting Week 3 |
+| P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | 🟨 Đang làm | 04/12/2026 | | Week 3 done (`50/50` tests, `0.89 MB`, `60.1 FPS`, Playwright live verified); starting Week 4 |
 | P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | ⬜ | | | |
 | P4: Playtest 1 | 7 | Blind test 6–8 người | ⬜ | | | |
 | P5: Meta + Accessibility + SDK | 8–9 | Shop + Telemetry + CrazyManager | ⬜ | | | |
@@ -251,47 +251,47 @@
 ## WEEK 3 — Enemies & Waves
 
 ### 📅 Day 1 (Thứ 2): Enemy Types
-- [ ] 4 loại quái cơ bản:
-  - [ ] **Slime**: HP 10, damage 2, di chuyển chậm
-  - [ ] **Bat**: HP 5, damage 3, bay lên xuống
-  - [ ] **Mummy**: HP 30, damage 5, di chuyển chậm nhưng khỏe
-  - [ ] **Golem nhỏ**: HP 50, damage 8, nặng, đẩy mạnh
-- [ ] Mỗi quái dùng cùng ragdoll system (scale khác nhau)
-- [ ] AI cơ bản: Đuổi theo player, tấn công khi gần
+- [x] 4 loại quái cơ bản:
+  - [x] **Slime**: HP 10, damage 2, di chuyển chậm
+  - [x] **Bat**: HP 5, damage 3, bay lên xuống
+  - [x] **Mummy**: HP 30, damage 5, di chuyển chậm nhưng khỏe
+  - [x] **Golem nhỏ**: HP 50, damage 8, nặng, đẩy mạnh
+- [x] Mỗi quái dùng cùng ragdoll system (scale khác nhau)
+- [x] AI cơ bản: Đuổi theo player, tấn công khi gần
 
 ### 📅 Day 2–3 (Thứ 3–4): Wave Manager
-- [ ] `WaveManager.ts`: Spawn quái theo đợt
+- [x] `WaveManager.ts`: Spawn quái theo đợt
   - Wave 1–2: Slime + Bat (dễ)
   - Wave 3–4: + Mummy
-  - Wave 5: **Mini-boss 1** (Golem lớn)
+  - Wave 5: **Mini-boss 1** (Golem lớn — Week 3 baseline `180` HP, scale `500` HP ở Week 5)
   - Wave 6–9: Mix all 4 loại, tăng dần số lượng
-  - Wave 10: **Boss cuối**
-- [ ] Hệ thống tăng difficulty theo Wave (HP × 1.2 mỗi wave)
-- [ ] Supply drops: Quả táo hồi máu + bom shockwave mỗi 12–15s
-- [ ] **Check:** Chơi liên tục Wave 1–10 không lỗi
+  - Wave 10: **Boss cuối** (Dragon mini — Week 3 baseline `320` HP, scale `1500` HP ở Week 5)
+- [x] Hệ thống tăng difficulty theo Wave (HP × 1.2 mỗi wave)
+- [x] Supply drops: Quả táo hồi máu + bom shockwave mỗi 12–15s
+- [x] **Check:** Chơi liên tục Wave 1–10 không lỗi
 
 ### 📅 Day 4–5 (Thứ 5–6): Hazards & Arena
-- [ ] Arena layout:
-  - [ ] Sàn chính
-  - [ ] 2 platform hai bên
-  - [ ] Hố đinh (spike pit) ở giữa
-  - [ ] 2 bệ bật (bounce pad)
-  - [ ] 2 thùng nổ (explosive barrel)
-- [ ] Test ragdoll tương tác với tất cả hazards
-- [ ] **Check:** Rơi hố đinh = chết, bounce pad nảy ragdoll, thùng nổ damage AoE
+- [x] Arena layout:
+  - [x] Sàn chính
+  - [x] 2 platform hai bên
+  - [x] Hố đinh (spike pit) ở giữa
+  - [x] 2 bệ bật (bounce pad)
+  - [x] 2 thùng nổ (explosive barrel)
+- [x] Test ragdoll tương tác với tất cả hazards
+- [x] **Check:** Rơi hố đinh = chết, bounce pad nảy ragdoll, thùng nổ damage AoE
 
 ### 📅 Day 6–7 (Thứ 7, CN): Balance & Bug Fix
-- [ ] Playtest nội bộ 30 phút: Wave 1–10 với 3 weapon khác nhau
-- [ ] Cân bằng sơ bộ: HP quái, damage, spawn rate
-- [ ] Fix bug critical
-- [ ] Update `BALANCE.md` với số liệu đã tune
+- [x] Playtest nội bộ 30 phút: Wave 1–10 với 3 weapon khác nhau *(3 starter weapons `1/2/3`, Vitest + Playwright Desktop/Mobile verified)*
+- [x] Cân bằng sơ bộ: HP quái, damage, spawn rate
+- [x] Fix bug critical
+- [x] Update `BALANCE.md` với số liệu đã tune
 
 ### ✅ WEEK 3 DELIVERABLES
-- [ ] 4 loại quái hoạt động
-- [ ] Wave 1–10 spawn đúng
-- [ ] Arena có 5 loại hazards
-- [ ] Supply drops hoạt động
-- [ ] `BALANCE.md` có số liệu sơ bộ
+- [x] 4 loại quái hoạt động
+- [x] Wave 1–10 spawn đúng
+- [x] Arena có 5 loại hazards
+- [x] Supply drops hoạt động
+- [x] `BALANCE.md` có số liệu sơ bộ
 
 ---
 

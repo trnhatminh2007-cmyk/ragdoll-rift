@@ -1,0 +1,56 @@
+import type { EnemyArchetypeId } from '../config/constants';
+
+export type RunState = 'playing' | 'wave_clear' | 'victory' | 'gameover';
+export type SupplyDropKind = 'healing_apple' | 'shockwave_bomb';
+export type SupplyEventKind = 'spawn' | 'heal_pickup' | 'shockwave_trigger';
+
+export interface PositionSnapshot {
+  x: number;
+  y: number;
+}
+
+export interface BossInfoSnapshot {
+  archetype: EnemyArchetypeId;
+  hp: number;
+  maxHp: number;
+}
+
+export interface SupplyDropItem {
+  readonly id: number;
+  readonly kind: SupplyDropKind;
+  x: number;
+  y: number;
+  vy: number;
+  active: boolean;
+}
+
+export interface SupplyEvent {
+  kind: SupplyEventKind;
+  dropKind: SupplyDropKind;
+  worldX: number;
+  worldY: number;
+  amount: number;
+}
+
+export interface WaveWorldPort {
+  spawnEnemy(
+    archetype: EnemyArchetypeId,
+    spawnX: number,
+    spawnY: number,
+    maxHpOverride?: number,
+  ): boolean;
+  getActiveEnemyCount(): number;
+  getLivingEnemyCount(): number;
+  isPlayerDead(): boolean;
+  getPlayerPosition(out: PositionSnapshot): boolean;
+  getActiveBossInfo(out: BossInfoSnapshot): boolean;
+  healPlayerFraction(fraction: number): number;
+  respawnBarrels(): void;
+  triggerShockwave(
+    originX: number,
+    originY: number,
+    radiusM: number,
+    damage: number,
+    impulse: number,
+  ): number;
+}

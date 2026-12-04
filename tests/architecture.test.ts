@@ -16,6 +16,12 @@ const coreFiles = import.meta.glob<string>('/src/core/**/*.ts', {
   eager: true,
 });
 
+const gameplayFiles = import.meta.glob<string>('/src/gameplay/**/*.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
 const configFiles = import.meta.glob<string>('/src/config/**/*.ts', {
   query: '?raw',
   import: 'default',
@@ -39,14 +45,186 @@ const PROHIBITED_IMPORT_PATTERNS: readonly { label: string; regex: RegExp }[] = 
   { label: 'matter-js', regex: /\bmatter-js\b/i },
 ];
 
+/**
+ * Extracts quoted string literals ('...', "...") and static segments of template
+ * literals (`...`) while skipping comments and import/export module specifiers.
+ */
+function extractStringLiterals(source: string): string[] {
+  const literals: string[] = [];
+  const len = source.length;
+  let i = 0;
+  let lastWord = '';
+  let inImportOrExportStatement = false;
+  let braceDepthStack: number[] = [];
+
+  const isIdentChar = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch);
+
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : '';
+
+    // Skip single-line comments
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < len && source[i] !== '\n') {
+        i += 1;
+      }
+      continue;
+    }
+
+    // Skip multi-line comments
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i + 1 < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+
+    // Handle closing brace inside template interpolation
+    if (ch === '}' && braceDepthStack.length > 0) {
+      const top = braceDepthStack[braceDepthStack.length - 1];
+      if (top === 0) {
+        braceDepthStack.pop();
+        i += 1;
+        let segment = '';
+        while (i < len) {
+          const tc = source[i];
+          if (tc === '\\' && i + 1 < len) {
+            segment += source[i + 1];
+            i += 2;
+            continue;
+          }
+          if (tc === '$' && i + 1 < len && source[i + 1] === '{') {
+            if (segment.length > 0) {
+              literals.push(segment);
+            }
+            braceDepthStack.push(0);
+            i += 2;
+            break;
+          }
+          if (tc === '`') {
+            if (segment.length > 0) {
+              literals.push(segment);
+            }
+            i += 1;
+            break;
+          }
+          segment += tc;
+          i += 1;
+        }
+        continue;
+      }
+      braceDepthStack[braceDepthStack.length - 1] = top - 1;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '{' && braceDepthStack.length > 0) {
+      braceDepthStack[braceDepthStack.length - 1] += 1;
+      i += 1;
+      continue;
+    }
+
+    // Track import/export statements so `from '...'` and `import '...'` specifiers are ignored
+    if (isIdentChar(ch)) {
+      let end = i + 1;
+      while (end < len && isIdentChar(source[end])) {
+        end += 1;
+      }
+      const word = source.slice(i, end);
+      if (word === 'import' || word === 'export') {
+        inImportOrExportStatement = true;
+      }
+      lastWord = word;
+      i = end;
+      continue;
+    }
+
+    if (ch === ';') {
+      inImportOrExportStatement = false;
+      lastWord = '';
+      i += 1;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      const isModuleSpecifier =
+        inImportOrExportStatement &&
+        (lastWord === 'from' || lastWord === 'import');
+      i += 1;
+      let content = '';
+      while (i < len && source[i] !== quote) {
+        if (source[i] === '\\' && i + 1 < len) {
+          content += source[i + 1];
+          i += 2;
+          continue;
+        }
+        content += source[i];
+        i += 1;
+      }
+      i += 1; // skip closing quote
+      if (!isModuleSpecifier) {
+        literals.push(content);
+      } else {
+        inImportOrExportStatement = false;
+      }
+      lastWord = '';
+      continue;
+    }
+
+    if (ch === '`') {
+      i += 1;
+      let segment = '';
+      while (i < len) {
+        const tc = source[i];
+        if (tc === '\\' && i + 1 < len) {
+          segment += source[i + 1];
+          i += 2;
+          continue;
+        }
+        if (tc === '$' && i + 1 < len && source[i + 1] === '{') {
+          if (segment.length > 0) {
+            literals.push(segment);
+          }
+          braceDepthStack.push(0);
+          i += 2;
+          break;
+        }
+        if (tc === '`') {
+          if (segment.length > 0) {
+            literals.push(segment);
+          }
+          i += 1;
+          break;
+        }
+        segment += tc;
+        i += 1;
+      }
+      lastWord = '';
+      continue;
+    }
+
+    if (!/\s/.test(ch)) {
+      lastWord = '';
+    }
+    i += 1;
+  }
+
+  return literals;
+}
+
 describe('Architecture & Decoupling Guardrails', () => {
-  it('discovers all src/core and src/config TypeScript modules', () => {
+  it('discovers all src/core, src/gameplay, and src/config TypeScript modules', () => {
     expect(Object.keys(coreFiles).length).toBeGreaterThanOrEqual(5);
+    expect(Object.keys(gameplayFiles).length).toBeGreaterThanOrEqual(3);
     expect(Object.keys(configFiles).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('enforces zero pixi.js, pixi-filters, howler, CrazyGames, or matter-js references in src/core/ and src/config/', () => {
-    const allModules = { ...coreFiles, ...configFiles };
+  it('enforces zero pixi.js, pixi-filters, howler, CrazyGames, or matter-js references in src/core/, src/gameplay/, and src/config/', () => {
+    const allModules = { ...coreFiles, ...gameplayFiles, ...configFiles };
     for (const [filePath, source] of Object.entries(allModules)) {
       for (const { label, regex } of PROHIBITED_IMPORT_PATTERNS) {
         expect(
@@ -65,10 +243,18 @@ describe('Architecture & Decoupling Guardrails', () => {
     expect(workerTsconfigRaw).toBeDefined();
 
     const appTsconfig = JSON.parse(appTsconfigRaw) as {
-      compilerOptions?: { strict?: boolean; noUnusedLocals?: boolean; noUnusedParameters?: boolean };
+      compilerOptions?: {
+        strict?: boolean;
+        noUnusedLocals?: boolean;
+        noUnusedParameters?: boolean;
+      };
     };
     const workerTsconfig = JSON.parse(workerTsconfigRaw) as {
-      compilerOptions?: { strict?: boolean; noUnusedLocals?: boolean; noUnusedParameters?: boolean };
+      compilerOptions?: {
+        strict?: boolean;
+        noUnusedLocals?: boolean;
+        noUnusedParameters?: boolean;
+      };
     };
 
     expect(appTsconfig.compilerOptions?.strict).toBe(true);
@@ -86,7 +272,7 @@ describe('Architecture & Decoupling Guardrails', () => {
     expect(viteConfigRaw).toMatch(/base:\s*['"]\.\/['"]/);
   });
 
-  it('keeps src/config/strings.ts English-only with no ES/VI localization keys or UI copy leaks in src/core/', () => {
+  it('keeps src/config/strings.ts English-only with no ES/VI keys or UI copy leaks in src/core/ and src/gameplay/', () => {
     const keys = Object.keys(STRINGS);
     expect(keys.length).toBeGreaterThan(0);
 
@@ -102,32 +288,54 @@ describe('Architecture & Decoupling Guardrails', () => {
     for (const value of allValues) {
       expect(typeof value).toBe('string');
       expect(value.trim().length).toBeGreaterThan(0);
-      // ASCII printable characters only for Week 1 EN-only dictionary (no Vietnamese/Spanish diacritics)
+      // ASCII printable characters only (no Vietnamese/Spanish diacritics)
       expect(value).toMatch(/^[\x20-\x7E]+$/);
     }
 
+    // Preserve Week 1-2 dictionary contracts
     expect(STRINGS.TITLE).toBe('Ragdoll Rift');
     expect(STRINGS.HUD_FPS).toBe('FPS');
     expect(STRINGS.HUD_WAVE).toContain('Wave 1');
     expect(STRINGS.HUD_DUMMIES_KNOCKED).toBe('Dummies Knocked');
 
-    // Ensure none of the UI copy strings are hardcoded inside src/core/
-    for (const [filePath, source] of Object.entries(coreFiles)) {
-      for (const uiCopy of allValues) {
-        expect(
-          source.includes(uiCopy),
-          `Hardcoded UI string "${uiCopy}" leaked into ${filePath}`,
-        ).toBe(false);
+    // Verify Week 3 HUD/Overlay strings exist
+    expect(STRINGS.HUD_HP_LABEL).toBe('HP:');
+    expect(STRINGS.WEAPON_KNIGHT_SWORD).toBe('Knight Sword');
+    expect(STRINGS.WEAPON_WAR_HAMMER).toBe('War Hammer');
+    expect(STRINGS.WEAPON_LONG_SPEAR).toBe('Long Spear');
+    expect(STRINGS.OVERLAY_VICTORY_TITLE).toBe('VICTORY!');
+    expect(STRINGS.OVERLAY_GAME_OVER_TITLE).toBe('GAME OVER');
+
+    // Ensure zero STRINGS references and zero hardcoded UI copy literals in src/core/ and src/gameplay/
+    const decoupledModules = { ...coreFiles, ...gameplayFiles };
+    for (const [filePath, source] of Object.entries(decoupledModules)) {
+      expect(
+        source,
+        `Prohibited STRINGS reference found in ${filePath}`,
+      ).not.toMatch(/\bSTRINGS\b/);
+
+      const stringLiterals = extractStringLiterals(source);
+      for (const literal of stringLiterals) {
+        const trimmedLiteral = literal.trim();
+        if (trimmedLiteral.length === 0) {
+          continue;
+        }
+        for (const uiCopy of allValues) {
+          const trimmedCopy = uiCopy.trim();
+          expect(
+            trimmedLiteral.includes(trimmedCopy),
+            `Hardcoded UI string "${trimmedCopy}" leaked into literal "${trimmedLiteral}" in ${filePath}`,
+          ).toBe(false);
+        }
       }
-      expect(source).not.toMatch(/\bSTRINGS\b/);
     }
   });
 
-  it('tracks Context.md §0 at WEEK 3 after Week 2 Gate GO (not WEEK 4 yet)', () => {
+  it('tracks Context.md §0 at WEEK 4 after Week 3 GO (not WEEK 5 yet)', () => {
     const contextMd = rootConfigFiles['/Context.md'];
     expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 3\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 4\b/);
+    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 4\b/);
+    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 5\b/);
   });
 
   it('enforces Week 2 LOD cap (MAX_ACTIVE_RAGDOLLS === 10) and dual static platforms (ARENA_PLATFORMS.length === 2)', () => {

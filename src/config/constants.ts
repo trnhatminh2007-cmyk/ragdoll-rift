@@ -137,3 +137,275 @@ export const PALETTE = {
   SPARK_COLOR: 0xfff176,
   SMOKE_COLOR: 0xeceff1,
 } as const;
+
+// Week 3: Enemy & Boss Archetypes
+export type EnemyArchetypeId =
+  | 'slime'
+  | 'bat'
+  | 'mummy'
+  | 'golem_small'
+  | 'boss_golem'
+  | 'boss_dragon';
+
+export type OverheadIconKind =
+  | 'circle'
+  | 'wings'
+  | 'diamond'
+  | 'square'
+  | 'crown'
+  | 'star';
+
+export interface EnemyArchetypeConfig {
+  readonly id: EnemyArchetypeId;
+  readonly isBoss: boolean;
+  readonly isFlying: boolean;
+  readonly baseHp: number;
+  readonly baseDamage: number;
+  readonly scale: number;
+  readonly massScale: number;
+  readonly moveSpeedMps: number;
+  readonly hopIntervalSec: number;
+  readonly hopImpulse: number;
+  readonly hoverHeightM: number;
+  readonly bobAmplitudeM: number;
+  readonly bobSpeedRad: number;
+  readonly diveIntervalSec: number;
+  readonly attackRangeM: number;
+  readonly attackCooldownSec: number;
+  readonly attackKnockbackImpulse: number;
+  readonly knockbackMultiplier: number; // < 1.0 = knockback resistant
+  readonly primaryColor: number;
+  readonly accentColor: number;
+  readonly outlineColor: number;
+  readonly overheadIcon: OverheadIconKind;
+}
+
+export const ENEMY_ARCHETYPES: Record<EnemyArchetypeId, EnemyArchetypeConfig> = {
+  slime: {
+    id: 'slime',
+    isBoss: false,
+    isFlying: false,
+    baseHp: 10,
+    baseDamage: 2,
+    scale: 0.78,
+    massScale: 0.72,
+    moveSpeedMps: 2.8,
+    hopIntervalSec: 1.3,
+    hopImpulse: 22.0,
+    hoverHeightM: 0,
+    bobAmplitudeM: 0,
+    bobSpeedRad: 0,
+    diveIntervalSec: 0,
+    attackRangeM: 1.25,
+    attackCooldownSec: 1.1,
+    attackKnockbackImpulse: 8.5,
+    knockbackMultiplier: 1.15,
+    primaryColor: 0xff7043,
+    accentColor: 0xab47bc,
+    outlineColor: PALETTE.ENEMY_OUTLINE,
+    overheadIcon: 'circle',
+  },
+  bat: {
+    id: 'bat',
+    isBoss: false,
+    isFlying: true,
+    baseHp: 5,
+    baseDamage: 3,
+    scale: 0.7,
+    massScale: 0.55,
+    moveSpeedMps: 4.4,
+    hopIntervalSec: 0,
+    hopImpulse: 0,
+    hoverHeightM: 2.2,
+    bobAmplitudeM: 0.65,
+    bobSpeedRad: 4.5,
+    diveIntervalSec: 0,
+    attackRangeM: 1.3,
+    attackCooldownSec: 0.95,
+    attackKnockbackImpulse: 7.5,
+    knockbackMultiplier: 1.25,
+    primaryColor: 0x9c27b0,
+    accentColor: 0xff5722,
+    outlineColor: PALETTE.ENEMY_OUTLINE,
+    overheadIcon: 'wings',
+  },
+  mummy: {
+    id: 'mummy',
+    isBoss: false,
+    isFlying: false,
+    baseHp: 30,
+    baseDamage: 5,
+    scale: 1.0,
+    massScale: 1.45,
+    moveSpeedMps: 2.4,
+    hopIntervalSec: 0,
+    hopImpulse: 0,
+    hoverHeightM: 0,
+    bobAmplitudeM: 0,
+    bobSpeedRad: 0,
+    diveIntervalSec: 0,
+    attackRangeM: 1.45,
+    attackCooldownSec: 1.25,
+    attackKnockbackImpulse: 11.5,
+    knockbackMultiplier: 0.55,
+    primaryColor: 0xe64a19,
+    accentColor: 0x7b1fa2,
+    outlineColor: PALETTE.ENEMY_OUTLINE,
+    overheadIcon: 'diamond',
+  },
+  golem_small: {
+    id: 'golem_small',
+    isBoss: false,
+    isFlying: false,
+    baseHp: 50,
+    baseDamage: 8,
+    scale: 1.25,
+    massScale: 2.2,
+    moveSpeedMps: 2.9,
+    hopIntervalSec: 0,
+    hopImpulse: 0,
+    hoverHeightM: 0,
+    bobAmplitudeM: 0,
+    bobSpeedRad: 0,
+    diveIntervalSec: 0,
+    attackRangeM: 1.7,
+    attackCooldownSec: 1.45,
+    attackKnockbackImpulse: 18.0,
+    knockbackMultiplier: 0.45,
+    primaryColor: 0xd84315,
+    accentColor: 0x6a1b9a,
+    outlineColor: PALETTE.ENEMY_OUTLINE,
+    overheadIcon: 'square',
+  },
+  boss_golem: {
+    id: 'boss_golem',
+    isBoss: true,
+    isFlying: false,
+    baseHp: 180,
+    baseDamage: 14,
+    scale: 1.65,
+    massScale: 3.8,
+    moveSpeedMps: 2.6,
+    hopIntervalSec: 0,
+    hopImpulse: 0,
+    hoverHeightM: 0,
+    bobAmplitudeM: 0,
+    bobSpeedRad: 0,
+    diveIntervalSec: 0,
+    attackRangeM: 2.25,
+    attackCooldownSec: 1.55,
+    attackKnockbackImpulse: 24.0,
+    knockbackMultiplier: 0.35,
+    primaryColor: 0xff5722,
+    accentColor: 0x4a148c,
+    outlineColor: PALETTE.ENEMY_OUTLINE,
+    overheadIcon: 'crown',
+  },
+  boss_dragon: {
+    id: 'boss_dragon',
+    isBoss: true,
+    isFlying: true,
+    baseHp: 320,
+    baseDamage: 18,
+    scale: 1.55,
+    massScale: 3.0,
+    moveSpeedMps: 4.8,
+    hopIntervalSec: 0,
+    hopImpulse: 0,
+    hoverHeightM: 2.8,
+    bobAmplitudeM: 0.55,
+    bobSpeedRad: 3.4,
+    diveIntervalSec: 3.2,
+    attackRangeM: 2.15,
+    attackCooldownSec: 1.35,
+    attackKnockbackImpulse: 22.0,
+    knockbackMultiplier: 0.45,
+    primaryColor: 0x8e24aa,
+    accentColor: 0xff6e40,
+    outlineColor: PALETTE.ENEMY_OUTLINE,
+    overheadIcon: 'star',
+  },
+};
+
+export const BARREL_TRIGGER_IMPACT_SPEED = 2.0;
+
+export const PLAYER_MAX_HP = 100;
+export const PLAYER_INVULN_DURATION_SEC = 0.45;
+export const CORPSE_DESPAWN_SEC = 1.5;
+export const WAVE_HP_SCALE_BASE = 1.2;
+export const MAX_ACTIVE_ENEMIES = MAX_ACTIVE_RAGDOLLS - 1;
+
+// Week 3: Arena Hazards (mode === 'combat')
+export interface HazardBoxDef {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface IdentifiedHazardBoxDef extends HazardBoxDef {
+  readonly id: 'left' | 'right';
+}
+
+export const SPIKE_PIT_DEF: HazardBoxDef = {
+  centerX: 15.0,
+  centerY: 1.25,
+  width: 3.6,
+  height: 0.5,
+};
+
+export const BOUNCE_PAD_DEFS: readonly IdentifiedHazardBoxDef[] = [
+  { id: 'left', centerX: 11.8, centerY: 1.18, width: 1.6, height: 0.36 },
+  { id: 'right', centerX: 18.2, centerY: 1.18, width: 1.6, height: 0.36 },
+] as const;
+
+export const BOUNCE_PAD_LAUNCH_VY_MPS = 14.0;
+export const BOUNCE_PAD_COOLDOWN_SEC = 0.25;
+
+export const EXPLOSIVE_BARREL_DEFS: readonly IdentifiedHazardBoxDef[] = [
+  { id: 'left', centerX: 9.6, centerY: 1.45, width: 0.72, height: 0.9 },
+  { id: 'right', centerX: 20.4, centerY: 1.45, width: 0.72, height: 0.9 },
+] as const;
+
+export const BARREL_BLAST_RADIUS_M = 5.0;
+export const BARREL_BLAST_DAMAGE = 45;
+export const BARREL_BLAST_IMPULSE = 36;
+export const BARREL_HIT_STOP_MS = 60;
+
+// Week 3: Supply Drops
+export const SUPPLY_DROP_MIN_INTERVAL_SEC = 12.0;
+export const SUPPLY_DROP_MAX_INTERVAL_SEC = 15.0;
+export const SUPPLY_HEAL_FRACTION = 0.25;
+export const SHOCKWAVE_BOMB_RADIUS_M = 6.5;
+export const SHOCKWAVE_BOMB_DAMAGE = 35;
+export const SHOCKWAVE_BOMB_IMPULSE = 32;
+export const SHOCKWAVE_BOMB_HIT_STOP_MS = 55;
+export const SUPPLY_PICKUP_RADIUS_M = 1.25;
+export const MAX_ACTIVE_SUPPLY_DROPS = 3;
+
+// Week 3: Weapons & Hazard Palettes (PEGI 12, colorblind-safe, zero red blood)
+export type WeaponId = 'knight_sword' | 'war_hammer' | 'long_spear';
+
+export const WEAPON_PALETTE = {
+  KNIGHT_SWORD_COLOR: 0xffd54f,
+  KNIGHT_SWORD_ACCENT: 0xffffff,
+  WAR_HAMMER_COLOR: 0xffab40,
+  WAR_HAMMER_ACCENT: 0xffe0b2,
+  LONG_SPEAR_COLOR: 0x80deea,
+  LONG_SPEAR_ACCENT: 0xffffff,
+} as const;
+
+export const HAZARD_PALETTE = {
+  SPIKE_PIT_BASE: 0x37474f,
+  SPIKE_PIT_STEEL: 0x90a4ae,
+  SPIKE_PIT_CAUTION: 0xffb300,
+  BOUNCE_PAD_PRIMARY: 0x00bcd4,
+  BOUNCE_PAD_ACCENT: 0xe0f7fa,
+  BARREL_PRIMARY: 0xff9800,
+  BARREL_ACCENT: 0x6a1b9a,
+  BARREL_OUTLINE: 0xffe0b2,
+  SUPPLY_APPLE_PRIMARY: 0x66bb6a,
+  SUPPLY_APPLE_ACCENT: 0xdcedc8,
+  SUPPLY_BOMB_PRIMARY: 0x00e5ff,
+  SUPPLY_BOMB_ACCENT: 0xfff176,
+} as const;

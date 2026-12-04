@@ -8,7 +8,7 @@
 ---
 
 ## 0. ACTIVE PROJECT STATE (CHECK BEFORE EVERY TASK)
-- **Current Phase:** `WEEK 3 — Enemies & Waves (Phase 2: Combat & Juice)` *(Updated after Week 2 GO sign-off)*
+- **Current Phase:** `WEEK 4 — Juice & Physics LOD (Phase 2: Combat & Juice)` *(Updated after Week 3 GO sign-off)*
 - **Next Gate:** `Playtest 1 Gate (Week 7)` (6–8 blind testers, `≥ 50%` "Yes" replay, Wave 1–2 dropout `< 45%`, First Input Latency `≤ 5s`).
 - **Scope Lock:** **STRICTLY LOCKED**. Do NOT add unscheduled features, extra languages, online servers, or >16 cards. Log any new ideas in `BACKLOG.md`.
 
