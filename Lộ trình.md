@@ -1,0 +1,872 @@
+```markdown
+# 🗺️ ROADMAP & EXECUTION CHECKLIST
+## Project: "Wobble Brawl: Rogue Arena"
+## Companion Document to `CONTEXT.md` (V3.2)
+## Timeline: 14 Weeks | Target: CrazyGames Full Launch
+
+---
+
+## 📖 CÁCH SỬ DỤNG FILE NÀY
+
+1. **Đọc `CONTEXT.md` trước** — đó là hiến pháp (scope, tech, rules). File này là **lịch trình thực thi**.
+2. **Mỗi sáng:** Mở file này, xem task hôm nay, tick khi xong.
+3. **Mỗi tối:** Ghi 1 dòng vào phần "Daily Log" của tuần đó.
+4. **Mỗi Chủ nhật:** Review tuần, cập nhật Phase Overview, quyết định task tuần sau.
+5. **Không tick bừa.** Chỉ tick khi đã chạy `tsc --noEmit` pass + build thành công + test trên cả desktop/mobile.
+
+**Quy tắc vàng:** Nếu một task mất > 2 ngày mà chưa xong → dừng lại, log vào `BACKLOG.md` hoặc escalate lên "Blockers", đừng cố đấm ăn xôi.
+
+---
+
+## 🎯 QUICK REFERENCE (CÁC CON SỐ PHẢI NHỚ)
+
+| Hạng mục | Ngưỡng | Ghi ở đâu |
+|---|---|---|
+| Bundle size prototype (W2) | ≤ 3.00 MB | Context.md §3.C4 |
+| Bundle size production | ≤ 8.00 MB | Context.md §3.C4 |
+| FPS dev baseline | ≥ 58 FPS | Context.md §3.C5 |
+| FPS 4x throttle | ≥ 55 FPS | Context.md §3.C5 |
+| FPS iOS Safari | ≥ 50 FPS | Context.md §3.C5 |
+| Max active ragdolls | 10 | Context.md §5.4 |
+| Số thẻ nâng cấp | 16 | Context.md §6 |
+| Số vũ khí | 6 | Context.md §6 |
+| Số waves | 10 | Context.md §6 |
+| Số mini-boss | 2 (Wave 5, 10) | Context.md §6 |
+| Playtest 1 dropout Wave 1-2 | < 45% | Context.md §10.3 |
+| Playtest "Muốn chơi lại?" | ≥ 50% Yes | Context.md §10.3 |
+| First Input Latency | ≤ 5s | Context.md §10.3 |
+
+---
+
+## 📊 PHASE OVERVIEW (cập nhật mỗi Chủ nhật)
+
+| Phase | Tuần | Mục tiêu | Trạng thái | Ngày BĐ | Ngày KT | Ghi chú |
+|---|---|---|---|---|---|---|
+| P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | 🟨 Đang làm | 04/12/2026 | | Week 1 done (0.83 MB, 60.1 FPS); awaiting user playtest |
+| P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | ⬜ | | | |
+| P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | ⬜ | | | |
+| P4: Playtest 1 | 7 | Blind test 6–8 người | ⬜ | | | |
+| P5: Meta + Accessibility + SDK | 8–9 | Shop + Telemetry + CrazyManager | ⬜ | | | |
+| P6: Playtest 2 + QA + Submit | 10 | Blind test 2 + Basic Launch | ⬜ | | | |
+| P7: Basic Launch Wait & Tune | 11–13 | Chờ duyệt + hotfix + content | ⬜ | | | |
+| P8: Full Launch | 14 | Bật ads + Discovery push | ⬜ | | | |
+
+**Chú thích trạng thái:** ⬜ Chưa bắt đầu | 🟨 Đang làm | ✅ Hoàn thành | ⚠️ Có vấn đề | ❌ Thất bại
+
+---
+
+# 🏗️ PHASE 1: CORE PROTOTYPE (WEEK 1–2)
+### Mục tiêu: Ragdoll 6 bodies chạy ổn định trên Planck.js + build ≤ 3MB + FPS ≥ 58
+
+---
+
+## WEEK 1 — Setup & Ragdoll Foundation
+
+### 📅 Day 1 (Thứ 2)
+
+**Buổi sáng — Setup & Trademark**
+- [ ] Tạo GitHub repo `wobble-brawl` (private) *(Local Git repo initialized on `main`; remote push pending user auth)*
+- [x] `npm create vite@latest wobble-brawl -- --template vanilla-ts` *(Scaffolded Vite 6 + TS strict project)*
+- [x] Cài dependencies: `pixi.js@8`, `planck`, `howler`, `pixi-filters`
+- [x] Cấu hình `vite.config.ts`: `base: './'`, drop console in prod
+- [x] `tsconfig.json`: `"strict": true`
+- [x] Tạo cấu trúc thư mục theo Context.md §2
+- [x] **Trademark check:** Search "Wobble Brawl" trên CrazyGames, Poki, Steam, Google Play, USPTO
+  - Nếu clear → giữ tên
+  - Nếu trùng → chuyển sang "Ragdoll Rift" hoặc "Joints & Jabs"
+  - Ghi kết quả vào `BACKLOG.md` *(Exact match clear on USPTO/CrazyGames/Poki/Play/Steam; iOS & itch.io common-law overlap flagged in `BACKLOG.md` for user decision)*
+
+**Buổi chiều — Cloudflare & Portal**
+- [ ] Login CrazyGames Developer Portal → check cover A/B tool *(`PENDING_USER_PORTAL_LOGIN`; docs confirm Covers Experiments exist, Plan B logged in `BACKLOG.md`)*
+- [ ] Setup Cloudflare account *(Pending user auth)*
+- [x] `npm create cloudflare@latest telemetry-worker` → chọn TypeScript *(Scaffolded `workers/telemetry-worker.ts`, `workers/tsconfig.json`, `workers/wrangler.toml`)*
+- [ ] Tạo D1 database: `wrangler d1 create wobble_brawl_telemetry` *(Pending user `wrangler login`)*
+- [x] Viết schema `workers/schema.sql` (xem §17 bên dưới)
+- [ ] Deploy Worker → test `POST /v1/events` với `curl` → expect `200` *(Local mock D1 verified 7/7 in `tests/worker.test.ts`; live deploy pending `wrangler login`)*
+
+**Cuối ngày — Log**
+- Ghi vào Daily Log: "Setup xong, trademark [working title kept; iOS/itch.io overlap flagged in BACKLOG.md], Portal A/B [PENDING_USER_PORTAL_LOGIN + Plan B], Worker deployed [local scaffold + unit tests pass; live deploy pending auth]"
+
+### 📅 Day 2 (Thứ 3)
+
+**Mục tiêu: Ragdoll 6 bodies hiển thị được trên màn hình**
+
+- [x] `src/main.ts`: Boot sequence với PixiJS Application + resize handler
+- [x] `src/core/PhysicsWorld.ts`: Khởi tạo Planck world với gravity `(0, -10)`
+- [x] `src/core/RagdollFactory.ts`: Tạo 6 bodies (Head, Torso, L/R Arm, L/R Leg)
+  - Mass: Head=1, Torso=3, Arm=0.8, Leg=1
+  - Shape: Torso = box 30x40, Head = circle r=12, limbs = capsule/box
+- [x] Tạo `RevoluteJoint` giữa các body:
+  - Neck (Head↔Torso): limit ±45°
+  - Shoulder (Torso↔Arm): limit ±135°
+  - Hip (Torso↔Leg): limit ±90°
+- [x] Set `collisionFilter` per-fighter (`filterGroupIndex = -fighterId` + `WORLD`/`PLAYER`/`ENEMY`/`WEAPON` category & mask bits để limbs không tự collide)
+- [x] Render 6 bodies bằng PixiJS Graphics (tạm thời dùng hình khối màu)
+- [x] **Check:** Ragdoll rơi xuống đất, không nổ joint, không jitter
+
+**Cuối ngày — Build**
+- [x] `npm run build` → `dist/` size: `0.83` MB
+- [x] Ghi vào `BUILD_LOG.md`
+
+### 📅 Day 3 (Thứ 4)
+
+**Mục tiêu: Ragdoll đứng thăng bằng + điều khiển cơ bản**
+
+- [x] `enableMotor: true` trên Torso joint → `maxMotorTorque: 50` (tuning)
+- [x] `InputManager.ts`: Detect WASD + Arrow keys (+ unified touch dual-pad)
+- [x] Apply impulse lên Torso khi bấm phím: `torso.applyLinearImpulse(...)`
+- [x] "Cheat stiffness": Khi bấm di chuyển, tạm tăng motor torque của chân 30% trong 0.1s
+- [x] Auto-standup: Nếu torso gần thẳng đứng (angle < 30°), tăng motor torque
+- [x] **Check:** Ragdoll đứng dậy được sau khi ngã, đi được bằng WASD
+
+### 📅 Day 4 (Thứ 5)
+
+**Mục tiêu: Vung vũ khí + Fixed Timestep + Hit-Stop**
+
+- [x] Thêm "weapon body" gắn vào RightArm
+- [x] Chuột/kéo-thả → weapon vung theo hướng
+- [x] `main.ts`: Implement Fixed Timestep Accumulator theo Context.md §5.1 (`src/core/FixedTimestep.ts`)
+- [x] Implement Hit-Stop theo §5.2 (`hitStopRemainingMs`)
+- [x] Test trên màn 144Hz (nếu có) hoặc giả lập bằng Chrome DevTools *(144Hz & 165Hz verified in `tests/timestep.test.ts`)*
+- [x] **Check:** Vật lý chạy đúng 60Hz trên mọi refresh rate
+
+### 📅 Day 5 (Thứ 6)
+
+**Mục tiêu: Cảm giác combat đầu tiên + Performance check**
+
+- [x] Thêm 3 dummy enemies (đứng yên) để test va chạm
+- [x] Test vung vũ khí → trúng enemy → impulse đẩy enemy bay
+- [x] **Đo FPS baseline:** Chromium `158.0.8127.89` (Playwright), 10s `rAF` test
+  - Ghi vào `BUILD_LOG.md`: `60.12` FPS
+- [x] **Đo FPS 4x throttle:** Chrome CDP `Emulation.setCPUThrottlingRate` = 4, 10s `rAF` test
+  - Ghi vào `BUILD_LOG.md`: `60.01` FPS
+- [x] `npm run build` → size: `0.83` MB
+
+### 📅 Day 6–7 (Thứ 7, CN)
+
+**Mục tiêu: Tinh chỉnh feel + chuẩn bị Week 1 Resolution Report**
+
+- [ ] Chơi thử 30 phút liên tục → ghi lại cảm giác *(Automated Vitest + Playwright Desktop/Mobile verified; awaiting user hands-on playtest)*:
+  - Ragdoll có "hài" không? (Pending user hands-on playtest)
+  - Vung vũ khí có "đã tay" không? (Pending user hands-on playtest)
+  - Điều khiển có frustrate không? (Pending user hands-on playtest)
+- [x] Tinh chỉnh: gravity, mass, joint limits, motor torque
+- [x] **Viết Week 1 Resolution Report** theo template §16 bên dưới (`WEEK1_RESOLUTION_REPORT.md`)
+- [ ] Update `CONTEXT.md` §0: `Current Phase = WEEK 2` *(GATED — keep in `WEEK 1` pending user hands-on playtest approval)*
+
+### ✅ WEEK 1 DELIVERABLES
+- [x] Ragdoll 6 bodies chạy được
+- [x] WASD di chuyển được
+- [x] Vũ khí vung được + trúng enemy
+- [x] Fixed Timestep đúng trên mọi refresh rate
+- [ ] Cloudflare Worker deployed *(Scaffolded & unit-tested locally; live deploy pending `wrangler login`)*
+- [x] Trademark cleared *(Search & common-law overlap logged in `BACKLOG.md` for user decision)*
+- [x] Build size logged (`BUILD_LOG.md`: `0.83 MB`)
+- [x] Week 1 Resolution Report viết xong (`WEEK1_RESOLUTION_REPORT.md`)
+
+### ⚠️ WEEK 1 RISKS
+- **Ragdoll không đứng được:** Kiểm tra `maxMotorTorque`, tăng lên 100, giảm gravity xuống 8
+- **Weapon xuyên qua enemy:** Bật `bullet: true` trên weapon body
+- **FPS < 50:** Giảm số bodies (6→4: merge 2 chân thành 1), tắt debug graphics
+
+### 📝 WEEK 1 DAILY LOG
+- **04/12/2026 (Week 1 Prototype & Gate 1):** Scaffolded Vite + TS strict (`src/*`, `workers/*`, `tests/*`), trademark & C1 findings in `BACKLOG.md`, 6-body Planck.js ragdoll + weapon swing + 3 stationary dummies + 60Hz `FixedTimestep` + PixiJS v8 `ArenaScene`. `tsc --noEmit` & `workers/tsconfig.json` pass (0 errors), `vitest` 26/26 pass, `vite build` `0.83 MB` (`<= 3.00 MB`), Dev `60.12 FPS`, 4x Throttle `60.01 FPS`, Mobile `390x844` touch `59.9 FPS` (0 console errors, 0 page errors on Desktop & Mobile). `Context.md` §0 kept in `WEEK 1` pending user playtest & external GitHub/Cloudflare/Portal login steps.
+
+---
+
+## WEEK 2 — Polish Feel & Gate Report
+
+### 📅 Day 1–2 (Thứ 2–3)
+
+**Mục tiêu: Ổn định ragdoll + môi trường test**
+
+- [ ] Test 10 phút liên tục: ragdoll không jitter, không nổ joint
+- [ ] Thêm sàn + platform cơ bản (test collision)
+- [ ] Thêm tường chặn (test ragdoll không xuyên)
+- [ ] Test trên **Chrome + Firefox + Edge**
+- [ ] Test **mobile touch** (chỉ check hiển thị, chưa cần controls)
+  - Nếu không có điện thoại, dùng Chrome DevTools device mode
+- [ ] **Nếu ragdoll fail:** Kích hoạt Contingency #1 (Context.md §11)
+  - Giảm 6→4 bodies: Head, Torso, WeaponArm, MoverFoot
+  - Hoặc chuyển sang Rapier.js (đánh giá thêm 2 ngày)
+
+### 📅 Day 3–4 (Thứ 4–5)
+
+**Mục tiêu: Stress test + Optimize if needed**
+
+- [ ] Spawn **10 ragdoll cùng lúc** (test Physics LOD cap)
+- [ ] Đo FPS với 10 ragdolls active
+- [ ] Nếu FPS < 58 trên dev baseline → optimize:
+  - Giảm joint count
+  - Tắt debug graphics
+  - Dùng `collisionFilter` chặt hơn
+- [ ] **Đo 3 tier FPS:**
+  - Tier 1 (dev baseline): ___ FPS (target ≥ 58)
+  - Tier 2 (4x throttle): ___ FPS (target ≥ 55)
+  - Tier 3 (iPhone Safari): ___ FPS (target ≥ 50) — nếu test được
+- [ ] `npm run build` → size: ___ MB (target ≤ 3.00 MB)
+
+### 📅 Day 5 (Thứ 6)
+
+**Mục tiêu: Hoàn thiện cảm giác + chuẩn bị Gate Report**
+
+- [ ] Test 30 phút: chơi thử như người dùng thật
+- [ ] Nhờ 1–2 bạn chơi thử (không giải thích luật) → ghi nhận:
+  - Họ có hiểu điều khiển trong 30s không?
+  - Họ có muốn chơi tiếp không?
+- [ ] Fix các issue nhỏ (bug UI, âm thanh nếu có)
+
+### 📅 Day 6–7 (Thứ 7, CN)
+
+**Mục tiêu: Viết Week 2 Gate Report — QUYẾT ĐỊNH STOP/GO**
+
+- [ ] Điền đầy đủ template §14 trong `CONTEXT.md`
+- [ ] **Đánh giá Gate Decision:**
+  - Nếu PASS (ragdoll ổn + ≤3MB + ≥58 FPS) → **PROCEED TO WEEK 3**
+  - Nếu FAIL → **HALT** theo protocol §12 trong Context.md
+- [ ] Update `CONTEXT.md` §0: `Current Phase = WEEK 3` (nếu pass)
+
+### ✅ WEEK 2 DELIVERABLES
+- [ ] Ragdoll ổn định qua 10 phút test
+- [ ] 10 ragdoll active không tụt FPS dưới ngưỡng
+- [ ] Build size ≤ 3.00 MB
+- [ ] Week 2 Gate Report hoàn chỉnh
+- [ ] Quyết định GO/STOP đã đưa ra
+
+### 🚦 WEEK 2 GATE (STOP/GO)
+**Phải đạt CẢ 3:**
+1. [ ] Ragdoll ổn định (không jitter, không nổ joint trong 10 phút)
+2. [ ] `dist/ ≤ 3.00 MB`
+3. [ ] Dev FPS `≥ 58 FPS`
+
+**Nếu fail bất kỳ mục nào → KHÔNG bắt đầu Week 3.**
+
+---
+
+# ⚔️ PHASE 2: COMBAT & JUICE (WEEK 3–4)
+### Mục tiêu: 4 quái + Waves 1–10 + VFX + SFX + Physics LOD
+
+---
+
+## WEEK 3 — Enemies & Waves
+
+### 📅 Day 1 (Thứ 2): Enemy Types
+- [ ] 4 loại quái cơ bản:
+  - [ ] **Slime**: HP 10, damage 2, di chuyển chậm
+  - [ ] **Bat**: HP 5, damage 3, bay lên xuống
+  - [ ] **Mummy**: HP 30, damage 5, di chuyển chậm nhưng khỏe
+  - [ ] **Golem nhỏ**: HP 50, damage 8, nặng, đẩy mạnh
+- [ ] Mỗi quái dùng cùng ragdoll system (scale khác nhau)
+- [ ] AI cơ bản: Đuổi theo player, tấn công khi gần
+
+### 📅 Day 2–3 (Thứ 3–4): Wave Manager
+- [ ] `WaveManager.ts`: Spawn quái theo đợt
+  - Wave 1–2: Slime + Bat (dễ)
+  - Wave 3–4: + Mummy
+  - Wave 5: **Mini-boss 1** (Golem lớn)
+  - Wave 6–9: Mix all 4 loại, tăng dần số lượng
+  - Wave 10: **Boss cuối**
+- [ ] Hệ thống tăng difficulty theo Wave (HP × 1.2 mỗi wave)
+- [ ] Supply drops: Quả táo hồi máu + bom shockwave mỗi 12–15s
+- [ ] **Check:** Chơi liên tục Wave 1–10 không lỗi
+
+### 📅 Day 4–5 (Thứ 5–6): Hazards & Arena
+- [ ] Arena layout:
+  - [ ] Sàn chính
+  - [ ] 2 platform hai bên
+  - [ ] Hố đinh (spike pit) ở giữa
+  - [ ] 2 bệ bật (bounce pad)
+  - [ ] 2 thùng nổ (explosive barrel)
+- [ ] Test ragdoll tương tác với tất cả hazards
+- [ ] **Check:** Rơi hố đinh = chết, bounce pad nảy ragdoll, thùng nổ damage AoE
+
+### 📅 Day 6–7 (Thứ 7, CN): Balance & Bug Fix
+- [ ] Playtest nội bộ 30 phút: Wave 1–10 với 3 weapon khác nhau
+- [ ] Cân bằng sơ bộ: HP quái, damage, spawn rate
+- [ ] Fix bug critical
+- [ ] Update `BALANCE.md` với số liệu đã tune
+
+### ✅ WEEK 3 DELIVERABLES
+- [ ] 4 loại quái hoạt động
+- [ ] Wave 1–10 spawn đúng
+- [ ] Arena có 5 loại hazards
+- [ ] Supply drops hoạt động
+- [ ] `BALANCE.md` có số liệu sơ bộ
+
+---
+
+## WEEK 4 — Juice & Physics LOD
+
+### 📅 Day 1–2 (Thứ 2–3): VFX
+- [ ] Hit-spark effect (dùng PixiJS ParticleContainer)
+- [ ] Smoke khi quái chết (khói trắng, không máu đỏ — PEGI 12)
+- [ ] Armor shards khi trúng đòn mạnh
+- [ ] Camera shake (scale theo velocity va chạm)
+- [ ] Hit-stop `40–60ms` khi crit
+- [ ] Slow-motion `0.3s` khi giết boss
+
+### 📅 Day 3 (Thứ 4): SFX & BGM
+- [ ] Download 5 SFX từ Freesound (CC0): shoot, hit, death, pickup, ui_click
+- [ ] Download 1 BGM loop từ FMA/Pixabay
+- [ ] Tích hợp Howler.js
+- [ ] Test trên mobile (audio unlock khi touch lần đầu)
+- [ ] Ghi credit vào `CREDITS.md`
+
+### 📅 Day 4 (Thứ 5): Physics LOD
+- [ ] Implement giới hạn 10 ragdoll active
+- [ ] Khi quái chết quá 1.5s → destroy bodies/joints, chuyển sprite tĩnh mờ
+- [ ] Object Pooling cho: đạn, particles, damage text
+- [ ] Recycle off-screen objects (> cameraBounds + 100px)
+- [ ] **Check:** Spawn 50 quái liên tục, FPS không tụt dưới ngưỡng
+
+### 📅 Day 5 (Thứ 6): Performance Test
+- [ ] Stress test Wave 10: 8 quái + boss + VFX liên tục
+- [ ] Đo FPS 3 tier → ghi vào `BUILD_LOG.md`
+- [ ] Nếu fail → optimize (giảm particles, tắt filters, giảm ragdoll cap)
+
+### 📅 Day 6–7 (Thứ 7, CN): Polish + Build
+- [ ] Chơi thử 1 giờ liên tục, ghi lại cảm giác
+- [ ] Fix bug UI/UX
+- [ ] `npm run build` → size: ___ MB
+- [ ] **Checkpoint:** Combat feel đã "đã tay" chưa? (Yes/No)
+  - Nếu No → tuning thêm 2 ngày trước khi sang Phase 3
+
+### ✅ WEEK 4 DELIVERABLES
+- [ ] VFX đầy đủ (spark, smoke, shards, shake, hit-stop)
+- [ ] 5 SFX + 1 BGM tích hợp
+- [ ] Physics LOD hoạt động
+- [ ] FPS 3 tier đạt ngưỡng
+- [ ] Combat feel được đánh giá "đã tay"
+
+### ⚠️ WEEK 4 RISKS
+- **FPS tụt khi nhiều VFX:** Giảm particle count từ 300 xuống 200, tắt `DropShadowFilter` trên low-end
+- **Âm thanh không phát trên iOS:** Force `html5: true` cho iOS user agents
+
+---
+
+# 🎴 PHASE 3: ROGUELITE + 2P + MOBILE (WEEK 5–6)
+### Mục tiêu: 16 thẻ + 2 boss + 2P local + Mobile touch
+
+---
+
+## WEEK 5 — Roguelite Core
+
+### 📅 Day 1–2 (Thứ 2–3): 16 Upgrade Cards
+- [ ] Implement 16 thẻ (theo `BALANCE.md`):
+  - **Offense (6):** Giant Weapon, Split Strike, Crit Lifesteal, Chain Lightning, Crit Rate +15%, Explosive Kills
+  - **Defense (5):** Kinetic Shield, Max HP +30%, HP Regen, Damage Reduction, Revive (1/vòng)
+  - **Utility (5):** Low Gravity, Extra Jump, Cooldown -20%, Magnet, XP +50%
+- [ ] `UpgradeSystem.ts`: Draft 1-of-3 sau mỗi 2 waves
+- [ ] Stackable: Thẻ có thể cộng dồn tối đa 3 lần
+- [ ] Pity system: Nếu 3 lần liền không có Defense → lần 4 chắc chắn có
+
+### 📅 Day 3–4 (Thứ 4–5): Draft UI
+- [ ] `DraftModal.ts`: Hiện 3 thẻ, click chọn
+- [ ] Rewarded Reroll button (max 1/draft)
+- [ ] Animation: Thẻ bay vào, hover effect
+- [ ] **Check:** Chơi 3 run liên tục, draft hoạt động đúng
+
+### 📅 Day 5–6 (Thứ 6–7): Mini-Bosses
+- [ ] **Boss Wave 5:** Golem lớn
+  - HP 500, mass ×5, armor plating
+  - Attack: Slam (AoE damage), Charge (đẩy ragdoll)
+  - Telegraph: Đổi màu 0.5s trước khi attack
+- [ ] **Boss Wave 10:** Dragon mini
+  - HP 1500, bay được
+  - Attack: Fireball, Dive, Roar (stun player)
+- [ ] **Check:** Đánh bại cả 2 boss không lỗi
+
+### 📅 Day 7 (CN): Balance Boss
+- [ ] Tune HP, damage, telegraph time
+- [ ] Test 5 lần đánh boss, ghi lại win rate
+- [ ] Cập nhật `BALANCE.md`
+
+### ✅ WEEK 5 DELIVERABLES
+- [ ] 16 thẻ hoạt động + stackable
+- [ ] Draft UI hoàn chỉnh
+- [ ] 2 mini-boss có mechanic riêng
+- [ ] `BALANCE.md` cập nhật
+
+---
+
+## WEEK 6 — 2P Local & Mobile Touch
+
+### 📅 Day 1–2 (Thứ 2–3): 2P Local
+- [ ] Player 2 controls: Arrow keys + Enter
+- [ ] Chế độ Versus (Best of 3)
+- [ ] Chế độ Co-op Survival (cùng thủ thành)
+- [ ] Shared screen camera
+- [ ] Hide 2P option on mobile
+- [ ] **Check:** 2 người chơi cùng bàn phím không conflict
+
+### 📅 Day 3–4 (Thứ 4–5): Mobile Touch
+- [ ] `InputManager.ts`: Auto-detect touch (`pointerType === 'touch'`)
+- [ ] Left 45% screen: Floating joystick (60px radius)
+- [ ] Right 55% screen: Drag-to-aim + release-to-swing
+- [ ] Aim-assist ±12° toward nearest enemy
+- [ ] Touch buttons: min 48×48px, spacing 12px
+- [ ] UI responsive: `height: 100dvh` + `visualViewport` listener
+- [ ] iOS fixes: `touch-action: none`, audio unlock, `html5: true` fallback
+
+### 📅 Day 5 (Thứ 6): Mobile Test
+- [ ] Test trên Android (Snapdragon 680 hoặc tương đương)
+- [ ] Test trên iPhone Safari (nếu có)
+- [ ] Đo FPS mobile
+- [ ] Fix bug touch
+
+### 📅 Day 6–7 (Thứ 7, CN): Integration Test
+- [ ] Chơi full run trên mobile: 1P rogue từ Wave 1–10
+- [ ] Chơi full run trên desktop: 2P local + 1P rogue
+- [ ] Fix bug integration
+- [ ] `npm run build` → size: ___ MB
+
+### ✅ WEEK 6 DELIVERABLES
+- [ ] 2P local chơi được trên desktop
+- [ ] Mobile touch controls hoạt động
+- [ ] Không conflict giữa desktop và mobile
+- [ ] Test trên ít nhất 2 thiết bị thật
+
+### ⚠️ WEEK 6 RISKS
+- **Touch controls khó chơi:** Tăng aim-assist lên ±15°, tăng vùng nhận touch
+- **2P conflict phím:** Test kỹ, đảm bảo preventDefault() đúng
+
+---
+
+# 🧪 PHASE 4: BLIND PLAYTEST 1 (WEEK 7)
+### Mục tiêu: 6–8 blind testers, đánh giá core loop
+
+---
+
+## WEEK 7 — Playtest Prep & Execution
+
+### 📅 Day 1–2 (Thứ 2–3): Prep
+- [ ] Tạo `playtests/week7_feedback.md` với template
+- [ ] Build demo version (có thể dùng `npm run dev` + tunnel qua ngrok)
+- [ ] Recruit 6–8 testers:
+  - 4 desktop (Laptop/PC)
+  - 2–4 mobile (Android + iOS)
+  - Không phải bạn thân
+- [ ] Chuẩn bị script test 15 phút
+
+### 📅 Day 3–5 (Thứ 4–6): Execute Playtest
+- [ ] Với mỗi tester:
+  - [ ] Không giải thích luật 60s đầu
+  - [ ] Quan sát và ghi lại hành vi
+  - [ ] Ghi First Input Latency
+  - [ ] Ghi Wave reached before quit
+  - [ ] Hỏi "Bạn có muốn chơi lại không?" (Yes/Maybe/No)
+  - [ ] Hỏi "Điều gì frustrate nhất?" (verbatim)
+- [ ] Test **multiplayer local** riêng (nếu testers có 2 người)
+
+### 📅 Day 6 (Thứ 7): Analyze
+- [ ] Tổng hợp metrics vào bảng (Context.md §10.3)
+- [ ] Đếm % Yes trên "muốn chơi lại?"
+- [ ] Đếm % dropout Wave 1–2
+- [ ] Identify top 3 complaints (verbatim)
+
+### 📅 Day 7 (CN): Gate Decision
+- [ ] **PASS nếu:** ≥ 50% Yes + Wave 1–2 dropout < 45%
+  - → PROCEED TO WEEK 8
+- [ ] **FAIL nếu:** < 50% Yes hoặc dropout ≥ 45%
+  - → KHÔNG proceed. Iterate 3–5 ngày
+  - → Re-test với 3–4 testers mini
+  - → Chỉ proceed khi pass gate
+
+### ✅ WEEK 7 DELIVERABLES
+- [ ] `playtests/week7_feedback.md` hoàn chỉnh
+- [ ] Gate decision đã đưa ra
+- [ ] Top 3 complaints đã xác định
+- [ ] Fix plan cho Week 8 (nếu cần)
+
+### 🚦 PLAYTEST 1 GATE
+1. [ ] ≥ 50% testers trả lời "Yes" cho "muốn chơi lại"
+2. [ ] Wave 1–2 dropout < 45%
+3. [ ] First Input Latency ≤ 5s cho hầu hết testers
+
+---
+
+# 🏪 PHASE 5: META + ACCESSIBILITY + SDK (WEEK 8–9)
+### Mục tiêu: Meta shop + Accessibility + Telemetry + CrazyManager + QA ready
+
+---
+
+## WEEK 8 — Meta Shop & Accessibility
+
+### 📅 Day 1–2 (Thứ 2–3): Meta Shop
+- [ ] `MetaProgression.ts`: Lưu vàng, load/save qua `localStorage` (an toàn) + `CrazyGames.SDK.data` nếu có
+- [ ] `MetaShopModal.ts`:
+  - 4 permanent stats: Max HP, Swing Force, Stun Resist, Gold Gain
+  - Mỗi stat 5 levels, giá tăng dần
+  - 6 weapon unlock (Knight Sword → Grenade Launcher)
+- [ ] Try-Before-You-Buy (Rewarded Ad)
+- [ ] **Check:** Mua nâng cấp → HP tăng đúng, save/load đúng
+
+### 📅 Day 3 (Thứ 4): Accessibility
+- [ ] Colorblind palette: Player Cyan/Gold, Enemies Orange/Purple (Context.md §5.6)
+- [ ] SFX slider + BGM slider (riêng biệt)
+- [ ] Master Mute button
+- [ ] Key remapping (desktop only)
+- [ ] Test colorblind bằng Chrome extension "Colorblind Simulator"
+
+### 📅 Day 4–5 (Thứ 5–6): Fix từ Playtest 1
+- [ ] Áp dụng các fix đã plan từ Week 7
+- [ ] Tune lại balance theo feedback
+- [ ] Test lại các case đã fix
+
+### 📅 Day 6–7 (Thứ 7, CN): Build & Test
+- [ ] `npm run build` → size: ___ MB
+- [ ] Test full flow: menu → 1P rogue → chết → shop → chơi lại
+- [ ] Test 2P local full flow
+- [ ] Test meta save/load qua nhiều session
+
+### ✅ WEEK 8 DELIVERABLES
+- [ ] Meta shop đầy đủ 4 stats + 6 weapons
+- [ ] Accessibility (colorblind, sliders, mute, remap)
+- [ ] Fix từ Playtest 1 đã áp dụng
+- [ ] Full flow chạy được
+
+---
+
+## WEEK 9 — Telemetry, SDK & Final QA
+
+### 📅 Day 1–2 (Thứ 2–3): Telemetry
+- [ ] `Telemetry.ts`: 14 events theo Context.md §8
+- [ ] Batch events mỗi 15s → flush qua `fetch`
+- [ ] Flush khi `visibilitychange = hidden` qua `sendBeacon`
+- [ ] Test: Kiểm tra D1 nhận được events
+- [ ] Add privacy line trong Main Menu (Context.md §8.1)
+
+### 📅 Day 3–4 (Thứ 4–5): CrazyManager & SDK v3
+- [ ] `CrazyManager.ts`:
+  - [ ] `init()` gọi `loadingStart()` trước, `loadingStop()` sau
+  - [ ] `gameplayStart()` / `gameplayStop()` đúng chỗ
+  - [ ] `showAd()` với safety timeout 45s
+  - [ ] AdBlock detection
+  - [ ] `submitHighScore()` (Leaderboard)
+- [ ] `localStorage` wrapped trong `try/catch`
+- [ ] `e.preventDefault()` cho Space + Arrow keys
+- [ ] Test trên CrazyGames QA Tool
+
+### 📅 Day 5–6 (Thứ 6–7): Final QA
+- [ ] Chạy **CrazyGames QA Tool** → pass 100% checks
+- [ ] Test performance 3 tier (Dev, 4x throttle, iOS Safari)
+- [ ] Test trên 2–3 thiết bị thật
+- [ ] Fix bug cuối cùng
+- [ ] `npm run build` → size: ___ MB (target ≤ 8MB)
+
+### 📅 Day 7 (CN): Submission Prep
+- [ ] Chuẩn bị assets cho submission:
+  - Cover image (3 variants theo Discovery Plan)
+  - Description
+  - Tags
+- [ ] Chuẩn bị trailer (nếu CrazyGames yêu cầu)
+- [ ] Check list submission lần cuối
+
+### ✅ WEEK 9 DELIVERABLES
+- [ ] Telemetry 14 events hoạt động
+- [ ] CrazyManager tích hợp đầy đủ
+- [ ] QA Tool pass
+- [ ] Build production ready (≤ 8MB)
+- [ ] Assets submission sẵn sàng
+
+---
+
+# 🚀 PHASE 6: PLAYTEST 2 + QA + SUBMIT (WEEK 10)
+### Mục tiêu: Blind test 2 + submit Basic Launch
+
+---
+
+## WEEK 10 — Final Validation & Submission
+
+### 📅 Day 1–3 (Thứ 2–4): Playtest 2
+- [ ] Recruit 6–8 testers mới (không trùng Playtest 1)
+- [ ] Protocol giống Playtest 1
+- [ ] Test thêm Meta Shop + Leaderboard
+- [ ] Ghi vào `playtests/week10_feedback.md`
+
+### 📅 Day 4 (Thứ 5): Fix Playtest 2
+- [ ] Áp dụng fix từ Playtest 2
+- [ ] Test lại các case đã fix
+- [ ] Verify no regression từ Playtest 1
+
+### 📅 Day 5 (Thứ 6): Final QA
+- [ ] Chạy CrazyGames QA Tool lần cuối → 100% pass
+- [ ] Test toàn bộ flow 1 lần nữa
+- [ ] Verify tất cả assets đúng license
+- [ ] `CREDITS.md` hoàn chỉnh
+
+### 📅 Day 6 (Thứ 7): SUBMIT BASIC LAUNCH
+- [ ] Upload build lên CrazyGames Developer Portal
+- [ ] Upload cover images (3 variants)
+- [ ] Điền description + tags
+- [ ] Submit → chờ duyệt
+
+### 📅 Day 7 (CN): Post-Submission
+- [ ] Set up monitoring cho Telemetry D1
+- [ ] Chuẩn bị weekly check-in với Portal
+- [ ] Bắt đầu produce content cho Discovery (3 thumbnail, 9 clips)
+
+### ✅ WEEK 10 DELIVERABLES
+- [ ] Playtest 2 hoàn chỉnh
+- [ ] QA Tool pass lần cuối
+- [ ] **Basic Launch SUBMITTED**
+- [ ] Content production bắt đầu
+
+### 🚦 WEEK 10 GATE
+1. [ ] Playtest 2 pass (≥ 50% Yes, dropout < 45%)
+2. [ ] QA Tool 100% pass
+3. [ ] Build size ≤ 8MB
+4. [ ] Submit button clicked on Portal
+
+---
+
+# ⏳ PHASE 7: BASIC LAUNCH WAIT & TUNE (WEEK 11–13)
+### Mục tiêu: Chờ duyệt + hotfix + sản xuất Discovery content
+
+---
+
+## WEEK 11–13 — Wait, Tune, Produce
+
+### Hàng ngày
+- [ ] Check Portal mỗi sáng (xem có feedback chưa)
+- [ ] Check Telemetry D1 (nếu game đã live)
+- [ ] Monitor Discord/Reddit cho feedback
+
+### WEEK 11 — Tune based on early data
+- [ ] Nếu Wave 1–2 dropout > 45%:
+  - [ ] Giảm HP quái Wave 1–2 30%
+  - [ ] Chuyển draft đầu tiên sang sau Wave 1
+- [ ] Ship hotfix trong 48h nếu có vấn đề critical
+
+### WEEK 12 — Content Production
+- [ ] Produce 3 Thumbnail variants:
+  - [ ] Variant A: Action Impact
+  - [ ] Variant B: 2P Split Chaos
+  - [ ] Variant C: Absurd Scale
+- [ ] Record 9 short clips:
+  - [ ] 3 Physics Comedy
+  - [ ] 3 Broken Roguelite Build
+  - [ ] 3 2P Friendship Tester
+- [ ] Edit clips 10–15s (9:16 + 16:9)
+
+### WEEK 13 — Pre-Launch Push
+- [ ] Post lên r/DestroyMyGame (feedback tuần cuối)
+- [ ] Post lên Discord servers
+- [ ] Chuẩn bị list channels cho launch day
+- [ ] Verify UTM tracking hoạt động
+
+### ✅ PHASE 7 DELIVERABLES
+- [ ] Basic Launch approved (hoặc feedback nhận được)
+- [ ] 3 thumbnails sẵn sàng
+- [ ] 9 clips sẵn sàng
+- [ ] Content calendar cho Week 14
+- [ ] Hotfixes applied nếu cần
+
+### 🚦 PHASE 7 GATE
+- [ ] Basic Launch được duyệt lên **Full Launch** (hoặc đã có feedback rõ ràng để iterate)
+
+---
+
+# 🎉 PHASE 8: FULL LAUNCH (WEEK 14)
+### Mục tiêu: Bật monetization + Discovery push
+
+---
+
+## WEEK 14 — Launch Day
+
+### 📅 Day 1 (Thứ 2) — Prep
+- [ ] Verify Full Launch approved
+- [ ] Bật Midgame + Rewarded Ads
+- [ ] Enable Leaderboard
+- [ ] Final check: game chạy được trên domain CrazyGames
+
+### 📅 Day 2 (Thứ 3) — LAUNCH DAY (09:00–12:00 UTC)
+- [ ] Post lên r/WebGames (link game trực tiếp)
+- [ ] Post lên r/IndieGaming + r/roguelites
+- [ ] Post 3 TikTok clips + 3 YouTube Shorts
+- [ ] Post lên Discord servers
+- [ ] Monitor real-time Telemetry
+
+### 📅 Day 3–4 (Thứ 4–5) — 48h Push
+- [ ] Monitor "New & Hot" ranking
+- [ ] Respond comments trên Reddit + CrazyGames
+- [ ] Post thêm clips nếu traffic chưa đủ
+- [ ] Fix bug critical trong 24h nếu có
+
+### 📅 Day 5–7 (Thứ 6–CN) — 72h Hotfix & Iterate
+- [ ] Analyze Telemetry data từ 72h đầu
+- [ ] Identify drop-off points
+- [ ] Ship balance hotfix nếu cần
+- [ ] Viết post-mortem cho Week 14
+
+### ✅ WEEK 14 DELIVERABLES
+- [ ] **FULL LAUNCH LIVE**
+- [ ] Ads enabled + earning
+- [ ] Leaderboard active
+- [ ] Multi-channel launch executed
+- [ ] 72h data analyzed
+
+### 🎯 POST-LAUNCH (Beyond Week 14)
+- [ ] Weekly Telemetry review
+- [ ] Bi-weekly balance updates
+- [ ] Monthly new content (new cards, weapons) từ `BACKLOG.md`
+- [ ] Consider ES/VI localization if traffic from those regions is high
+
+---
+
+# 📝 TEMPLATES
+
+## §15 — DAILY LOG TEMPLATE
+
+```markdown
+### DAY [X] — [Day of week], Week [Y]
+**Ngày:** [DD/MM/YYYY]
+**Tasks dự kiến:**
+- [ ] Task 1
+- [ ] Task 2
+
+**Tasks hoàn thành:**
+- [x] Task 1 (ghi chú)
+- [ ] Task 2 — BLOCKED vì lý do X
+
+**Build size cuối ngày:** ___ MB
+**FPS trung bình:** ___ FPS
+**Blocker:** [ghi nếu có]
+**Ngày mai:** [task chính]
+```
+
+## §16 — WEEK 1 RESOLUTION REPORT TEMPLATE
+
+```markdown
+# WEEK 1 RESOLUTION REPORT
+**Ngày:** [DD/MM/YYYY]
+
+## C1: Trademark & Portal A/B
+- Final title: [X] — Clear/Conflict: ___
+- Portal A/B tool: Available / Not Available
+- Plan B ghi vào BACKLOG.md: [Yes/No]
+
+## C2: Language Scope
+- strings.ts: EN only: [Yes/No]
+- ES/VI trong BACKLOG.md: [Yes/No]
+
+## C3: Telemetry Backend
+- Cloudflare Worker deployed: [Yes/No]
+- D1 table created: [Yes/No]
+- Test POST /v1/events: [200 OK / Error]
+
+## C4: Bundle Size Breakdown
+- Atlas: ___ MB
+- Audio: ___ MB
+- Code/Fonts: ___ MB
+- Engine (Planck): ___ MB
+- **Total:** ___ MB
+
+## C5: Baseline FPS
+- Dev machine: [CPU] [RAM] [Chrome version]
+- FPS measured: ___ FPS
+- 4x throttle: ___ FPS
+
+## Ragdoll Status
+- Stability: PASS / TUNE / FAIL
+- Feel: PASS / FAIL (lý do: ___)
+
+## Next Steps
+- [ ] Proceed to Week 2 / Fix physics / Consider Rapier.js
+```
+
+## §17 — CLOUDFLARE D1 SCHEMA
+
+```sql
+-- workers/schema.sql
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  build_ver TEXT NOT NULL,
+  device TEXT NOT NULL,
+  utm_source TEXT,
+  event_name TEXT NOT NULL,
+  props_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX idx_events_session ON events(session_id);
+CREATE INDEX idx_events_name_created ON events(event_name, created_at);
+CREATE INDEX idx_events_utm ON events(utm_source);
+
+-- Daily rollup view (for Cron job)
+CREATE VIEW IF NOT EXISTS daily_funnel AS
+SELECT
+  date(created_at) AS day,
+  event_name,
+  utm_source,
+  COUNT(*) AS count
+FROM events
+GROUP BY day, event_name, utm_source;
+```
+
+## §18 — BUILD LOG TEMPLATE
+
+```markdown
+# BUILD LOG
+
+| Date | Build Size (MB) | FPS Dev | FPS 4x | FPS iOS | Notes |
+|---|---|---|---|---|---|
+| 2025-XX-XX | 2.80 | 60 | 58 | N/A | Week 1 baseline |
+| 2025-XX-XX | 3.10 | 60 | 58 | N/A | Week 2 gate check |
+```
+
+---
+
+# 🎯 QUICK CHECKLIST — ĐIỀU KIỆN BẮT BUỘC TRƯỚC KHI SUBMIT
+
+**Đừng submit nếu chưa tick hết các mục này:**
+
+### Technical
+- [ ] QA Tool CrazyGames: 100% pass
+- [ ] Build ≤ 8MB
+- [ ] FPS ≥ 58 (dev) / ≥ 55 (4x) / ≥ 50 (iOS)
+- [ ] `npm run build` không warning critical
+- [ ] Test trên Chrome, Firefox, Edge
+- [ ] Test trên ít nhất 1 iPhone + 1 Android thật
+- [ ] localStorage an toàn (Incognito mode test pass)
+- [ ] Space/Arrow keys không scroll trang
+
+### Gameplay
+- [ ] 1P rogue chơi được Wave 1–10
+- [ ] 2P local chơi được cả Versus và Co-op
+- [ ] 16 thẻ hoạt động, stackable đúng
+- [ ] 2 boss đánh được
+- [ ] Meta shop save/load đúng qua session
+- [ ] Leaderboard submit được
+
+### SDK
+- [ ] `loadingStart()` gọi trước `init()`
+- [ ] `loadingStop()` khi ready
+- [ ] `gameplayStart()` / `gameplayStop()` đúng chỗ
+- [ ] Rewarded ad: 4 placements hoạt động
+- [ ] Midgame ad: không trong 3 phút đầu
+- [ ] Revive chỉ từ Wave 4+, max 1/run
+- [ ] AdBlock detection graceful fallback
+
+### Content & Legal
+- [ ] 5 SFX + 1 BGM có credit trong `CREDITS.md`
+- [ ] Không asset vi phạm bản quyền
+- [ ] PEGI 12 (không máu đỏ)
+- [ ] Colorblind palette đã test
+- [ ] Privacy line trong Main Menu
+- [ ] Không link ngoài / socials
+
+### Submission
+- [ ] 3 Cover images ready
+- [ ] Description viết xong
+- [ ] Tags đúng (ragdoll, physics, roguelite, 2-player)
+- [ ] Trailer (nếu cần)
+
+---
+
+**END OF ROADMAP**
+
+*File này là lịch trình thực thi. Update mỗi Chủ nhật. Nếu bí, quay lại `CONTEXT.md` §12 và §16.*
+*Created: [Date] | Last updated: [Date]*
+```

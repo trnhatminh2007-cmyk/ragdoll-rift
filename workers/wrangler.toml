@@ -1,0 +1,11 @@
+name = "wobble-brawl-telemetry"
+main = "telemetry-worker.ts"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wobble_brawl_telemetry"
+database_id = "PLACEHOLDER_D1_DATABASE_ID"
+
+[triggers]
+crons = ["0 0 * * *"]

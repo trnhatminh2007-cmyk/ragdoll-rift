@@ -1,0 +1,27 @@
+{
+  "name": "wobble-brawl",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "typecheck:worker": "tsc -p workers/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "howler": "^2.2.4",
+    "pixi-filters": "^6.0.0",
+    "pixi.js": "^8.0.0",
+    "planck": "^1.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "@types/howler": "^2.2.12",
+    "typescript": "^5.7.0",
+    "vite": "^6.3.0",
+    "vitest": "^3.2.0"
+  }
+}
