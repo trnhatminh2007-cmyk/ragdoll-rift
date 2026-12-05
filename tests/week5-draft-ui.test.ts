@@ -339,6 +339,29 @@ describe('Week 5 Draft Modal UI (M3)', () => {
     expect(listeners.has('keydown')).toBe(false);
   });
 
+  it('accepts top-row and numpad 3 when three cards are offered', () => {
+    const { listeners } = installFakeWindow();
+    const onPick = vi.fn();
+    const modal = new DraftModal({ onPick });
+    const offer = new UpgradeSystem({ rng: () => 0 }).openDraft();
+    modal.show(offer, () => 0, 1);
+
+    const handleKeyDown = listeners.get('keydown');
+    expect(handleKeyDown).toBeTypeOf('function');
+
+    const digit3 = makeKeyEvent('Digit3');
+    handleKeyDown?.(digit3);
+    expect(onPick).toHaveBeenCalledWith(2);
+    expect(digit3.preventDefault).toHaveBeenCalledTimes(1);
+
+    const numpad3 = makeKeyEvent('Numpad3');
+    handleKeyDown?.(numpad3);
+    expect(onPick).toHaveBeenCalledTimes(2);
+    expect(numpad3.preventDefault).toHaveBeenCalledTimes(1);
+
+    modal.destroy();
+  });
+
   it('lays out three non-overlapping card targets plus a 48px reroll target at 1280x720', () => {
     const modal = new DraftModal();
     const offer = new UpgradeSystem({ rng: () => 0 }).openDraft();

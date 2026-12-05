@@ -259,6 +259,32 @@ function isIOSDevice(): boolean {
   );
 }
 
+function isTouchDevice(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  if (navigator.maxTouchPoints > 0) {
+    return true;
+  }
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  );
+}
+
+/**
+ * `?touch=1` forces the touch layout so the mobile HUD can be checked on a
+ * desktop browser. Real touch devices get it automatically.
+ */
+function isTouchLayoutForced(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.get('touch') === '1';
+}
+
 function getWeaponDisplayName(weaponId: WeaponId): string {
   switch (weaponId) {
     case 'knight_sword':
@@ -302,6 +328,17 @@ export class ArenaScene {
 
   private readonly joystickRing = new Graphics();
   private readonly joystickKnob = new Graphics();
+
+  // Week 7 hotfix: fixed touch buttons so mobile players do not have to
+  // discover swipe-to-jump or drag-to-swing.
+  private readonly touchButtonsContainer = new Container();
+  private readonly touchAttackButton = new Container();
+  private readonly touchJumpButton = new Container();
+  private touchButtonRadiusPx = 42;
+  private touchAttackCenterX = 0;
+  private touchAttackCenterY = 0;
+  private touchJumpCenterX = 0;
+  private touchJumpCenterY = 0;
 
   private vfxAtlasTexture: Texture | null = null;
   private sparkTexture: Texture | null = null;
@@ -421,7 +458,9 @@ export class ArenaScene {
   private lastHudUpdateMs = -HUD_UPDATE_INTERVAL_MS;
   private lastDisplayedFps = -1;
   private lastDisplayedKnocks = -1;
-  private lastDisplayedTouch = false;
+  private lastDisplayedTouch = isTouchDevice() || isTouchLayoutForced();
+  private readonly touchDeviceSupported =
+    isTouchDevice() || isTouchLayoutForced();
   private lastDisplayedHp = -1;
   private lastDisplayedMaxHp = -1;
   private lastDisplayedWave = -1;
@@ -436,6 +475,32 @@ export class ArenaScene {
 
   get activeParticleCount(): number {
     return this.particlePool?.activeCount ?? 0;
+  }
+
+  get touchButtonsVisible(): boolean {
+    return this.touchButtonsContainer.visible;
+  }
+
+  /**
+   * Week 7 hotfix: update the weapon pill highlight in the same frame as the
+   * keypress instead of waiting for the throttled HUD tick.
+   */
+  applyWeaponHudImmediate(weaponId: WeaponId): void {
+    if (
+      this.weaponLabelText === undefined ||
+      weaponId === this.lastDisplayedHudWeapon
+    ) {
+      return;
+    }
+    this.lastDisplayedHudWeapon = weaponId;
+    this.weaponLabelText.text = `${STRINGS.HUD_WEAPON_LABEL} ${getWeaponDisplayName(weaponId)}`;
+    this.fitLeftHudTextsToMuteBoundary(16);
+    for (let i = 0; i < this.weaponPills.length; i++) {
+      const pill = this.weaponPills[i];
+      const isActive = pill.weaponId === weaponId;
+      pill.activeBg.visible = isActive;
+      pill.inactiveBg.visible = !isActive;
+    }
   }
 
   get activeDamagePopupCount(): number {
@@ -578,9 +643,11 @@ export class ArenaScene {
     this.buildMuteButton();
     this.buildCombatHud();
     this.buildTouchJoystick();
+    this.buildTouchButtons();
 
     this.uiLayer.addChild(this.joystickRing);
     this.uiLayer.addChild(this.joystickKnob);
+    this.uiLayer.addChild(this.touchButtonsContainer);
     this.uiLayer.addChild(this._draftModal.container);
 
     this.inputManager.setUiHitTest((clientX: number, clientY: number): boolean =>
@@ -628,6 +695,20 @@ export class ArenaScene {
 
     if (!this.isCombatMode) {
       return false;
+    }
+
+    if (this.touchButtonsContainer.visible) {
+      const r = this.touchButtonRadiusPx;
+      const dxA = localX - this.touchAttackCenterX;
+      const dyA = localY - this.touchAttackCenterY;
+      if (dxA * dxA + dyA * dyA <= r * r) {
+        return true;
+      }
+      const dxJ = localX - this.touchJumpCenterX;
+      const dyJ = localY - this.touchJumpCenterY;
+      if (dxJ * dxJ + dyJ * dyJ <= r * r) {
+        return true;
+      }
     }
 
     if (this.combatHudContainer.visible) {
@@ -2003,6 +2084,7 @@ export class ArenaScene {
     this.fpsText.position.set(this.viewportWidth - padX, padY);
     this.layoutMuteButton(padX, padY);
     this.layoutCombatHud(padX, padY);
+    this.layoutTouchButtons();
     this.fitLeftHudTextsToMuteBoundary(padX);
     this.layoutBottomHudTexts(padX, padY);
     this._draftModal.layout(this.viewportWidth, this.viewportHeight);
@@ -2067,6 +2149,25 @@ export class ArenaScene {
     this.muteButtonHitRect.y = muteY;
     this.muteButtonHitRect.width = muteW;
     this.muteButtonHitRect.height = muteH;
+  }
+
+  private layoutTouchButtons(): void {
+    const r = this.touchButtonRadiusPx;
+    const margin = 18;
+    const gap = 14;
+    this.touchAttackCenterX = this.viewportWidth - margin - r;
+    this.touchAttackCenterY = this.viewportHeight - margin - r;
+    this.touchJumpCenterX = this.touchAttackCenterX;
+    this.touchJumpCenterY =
+      this.touchAttackCenterY - (r * 2 + gap);
+    this.touchAttackButton.position.set(
+      this.touchAttackCenterX,
+      this.touchAttackCenterY,
+    );
+    this.touchJumpButton.position.set(
+      this.touchJumpCenterX,
+      this.touchJumpCenterY,
+    );
   }
 
   private layoutCombatHud(padX: number, padY: number): void {
@@ -3480,8 +3581,8 @@ export class ArenaScene {
       18 * this.scaleRatio;
 
     popup.text.style = this.popupHealStyle;
-    popup.text.text = `+${Math.round(amount)}`;
-    popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
+    popup.text.text = `+${Math.round(amount)} ${STRINGS.HEAL_POPUP_SUFFIX}`;
+    popup.maxLifeSec = POPUP_CRIT_LIFE_SEC + 0.25;
     popup.popScale = 1.3;
     popup.vx = 0;
     popup.vy = -52 * this.scaleRatio;
@@ -3794,6 +3895,45 @@ export class ArenaScene {
     this.joystickKnob.visible = false;
   }
 
+  private buildTouchButtons(): void {
+    const r = this.touchButtonRadiusPx;
+    const style = new TextStyle({
+      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontSize: 13,
+      fontWeight: '700',
+      fill: PALETTE.PLAYER_OUTLINE,
+    });
+    const addContent = (container: Container, label: string, accent: number): void => {
+      const bg = new Graphics()
+        .circle(0, 0, r)
+        .fill({ color: PALETTE.ARENA_SURFACE, alpha: 0.55 })
+        .stroke({ color: accent, width: 3, alpha: 0.95 });
+      const text = new Text({ text: label, style });
+      text.anchor.set(0.5, 0.5);
+      container.addChild(bg);
+      container.addChild(text);
+      container.hitArea = new Rectangle(-r, -r, r * 2, r * 2);
+      container.eventMode = 'static';
+      container.cursor = 'pointer';
+    };
+
+    addContent(this.touchAttackButton, STRINGS.TOUCH_SWING, PALETTE.PLAYER_PRIMARY);
+    addContent(this.touchJumpButton, STRINGS.TOUCH_JUMP, PALETTE.PLAYER_ACCENT);
+
+    this.touchAttackButton.on('pointerdown', () => {
+      this.handleFirstGesture();
+      this.inputManager?.queueTouchSwing();
+    });
+    this.touchJumpButton.on('pointerdown', () => {
+      this.handleFirstGesture();
+      this.inputManager?.queueTouchJump();
+    });
+
+    this.touchButtonsContainer.addChild(this.touchAttackButton);
+    this.touchButtonsContainer.addChild(this.touchJumpButton);
+    this.touchButtonsContainer.visible = false;
+  }
+
   private updateTouchOverlay(input: Readonly<InputState>): void {
     const im = this.inputManager;
     if (im !== null && input.isTouchActive && im.touchJoystickActive) {
@@ -3814,6 +3954,17 @@ export class ArenaScene {
     } else if (this.joystickRing.visible || this.joystickKnob.visible) {
       this.joystickRing.visible = false;
       this.joystickKnob.visible = false;
+    }
+
+    const showButtons =
+      (this.touchDeviceSupported || this.lastDisplayedTouch) &&
+      this.isCombatMode &&
+      !this.hasSecondPlayer &&
+      this.combatHudContainer.visible &&
+      !this.overlayContainer.visible &&
+      !this._draftModal.isVisible();
+    if (this.touchButtonsContainer.visible !== showButtons) {
+      this.touchButtonsContainer.visible = showButtons;
     }
   }
 
@@ -3901,7 +4052,7 @@ export class ArenaScene {
       this.fpsText.text = `${STRINGS.HUD_FPS}: ${intFps}`;
     }
 
-    if (input.isTouchActive !== this.lastDisplayedTouch) {
+    if (!this.touchDeviceSupported && input.isTouchActive !== this.lastDisplayedTouch) {
       this.lastDisplayedTouch = input.isTouchActive;
       this.controlsText.text = input.isTouchActive
         ? STRINGS.CONTROLS_HINT_MOBILE
@@ -3963,15 +4114,7 @@ export class ArenaScene {
     }
 
     if (combatState.activeWeaponId !== this.lastDisplayedHudWeapon) {
-      this.lastDisplayedHudWeapon = combatState.activeWeaponId;
-      this.weaponLabelText.text = `${STRINGS.HUD_WEAPON_LABEL} ${getWeaponDisplayName(combatState.activeWeaponId)}`;
-      this.fitLeftHudTextsToMuteBoundary(16);
-      for (let i = 0; i < this.weaponPills.length; i++) {
-        const pill = this.weaponPills[i];
-        const isActive = pill.weaponId === combatState.activeWeaponId;
-        pill.activeBg.visible = isActive;
-        pill.inactiveBg.visible = !isActive;
-      }
+      this.applyWeaponHudImmediate(combatState.activeWeaponId);
     }
 
     if (

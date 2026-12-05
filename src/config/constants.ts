@@ -385,6 +385,8 @@ export const BARREL_TRIGGER_IMPACT_SPEED = 2.0;
 
 export const PLAYER_MAX_HP = 100;
 export const PLAYER_INVULN_DURATION_SEC = 0.45;
+/** Week 7 playtest: damage-free window at the start of every run. */
+export const PLAYER_SPAWN_GRACE_SEC = 3;
 export const DUEL_ROUND_END_SEC = 1.4;
 export const DUEL_WINS_NEEDED = 2;
 export const COOP_REVIVE_HP_FRACTION = 0.5;

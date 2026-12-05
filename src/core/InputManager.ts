@@ -50,6 +50,7 @@ export class InputManager {
 
   private jumpQueued = false;
   private swingQueued = false;
+  private touchButtonSwingQueued = false;
   private resetQueued = false;
   private weaponSlotQueued = 0;
 
@@ -369,6 +370,7 @@ export class InputManager {
     this.enterDown = false;
     this.jumpQueued = false;
     this.swingQueued = false;
+    this.touchButtonSwingQueued = false;
     this.p2JumpQueued = false;
     this.p2SwingQueued = false;
     this.mouseAimActive = false;
@@ -403,6 +405,20 @@ export class InputManager {
 
   setUiHitTest(fn: ((clientX: number, clientY: number) => boolean) | null): void {
     this.uiHitTest = fn;
+  }
+
+  /**
+   * Week 7 hotfix: fixed on-screen buttons for touch devices. Jump is a plain
+   * queued press. Swing auto-aims at the nearest enemy for the frame it fires,
+   * so mobile players do not have to drag-aim before every attack.
+   */
+  queueTouchJump(): void {
+    this.jumpQueued = true;
+  }
+
+  queueTouchSwing(): void {
+    this.swingQueued = true;
+    this.touchButtonSwingQueued = true;
   }
 
   /**
@@ -519,7 +535,8 @@ export class InputManager {
 
     out.weaponSlotPressed = this.weaponSlotQueued;
     this.weaponSlotQueued = 0;
-    out.autoAim = !p1OwnsMouse;
+    out.autoAim = !p1OwnsMouse || this.touchButtonSwingQueued;
+    this.touchButtonSwingQueued = false;
   }
 
   destroy(): void {

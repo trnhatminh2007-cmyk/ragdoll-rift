@@ -6,6 +6,7 @@ import {
   DEFAULT_DUMMY_COUNT,
   MAX_ACTIVE_RAGDOLLS,
   MAX_IMPACT_EVENTS_PER_STEP,
+  PLAYER_SPAWN_GRACE_SEC,
   POSITION_ITERATIONS,
   VELOCITY_ITERATIONS,
   type WeaponId,
@@ -33,8 +34,10 @@ import type {
   SupplyEvent,
 } from './gameplay/WaveTypes';
 import { WeaponSystem } from './gameplay/WeaponSystem';
+import { installPlaytestLog } from './playtest/PlaytestLog';
 import { ArenaScene, CombatSceneRenderState } from './scenes/ArenaScene';
 import { ModeSelect, parsePlayModeParam, type PlayMode } from './ui/ModeSelect';
+import { installRotateOverlay } from './ui/RotateOverlay';
 
 export interface WobbleDebugState {
   fps: number;
@@ -69,6 +72,7 @@ export interface WobbleDebugState {
   activeUpgrades?: number;
   activeProjectiles?: number;
   runGold?: number;
+  touchButtonsVisible?: boolean;
 }
 
 declare global {
@@ -193,6 +197,8 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
+  installRotateOverlay();
+
   const inputManager = new InputManager();
   const worldOptions = parseWorldOptions();
   const playMode = await resolvePlayMode(mountElement, worldOptions);
@@ -205,6 +211,9 @@ async function bootstrap(): Promise<void> {
   const isTwoPlayer = worldOptions.localMultiplayer !== undefined;
   const isVersus = worldOptions.localMultiplayer === 'versus';
   const isCoop = worldOptions.localMultiplayer === 'coop';
+  // Week 7: opt-in local playtest metrics (`?playtest=1&label=T1`). Inert
+  // without the query param, so normal builds pay nothing.
+  const playtest = installPlaytestLog(window.location.search);
   const physicsWorld = new PhysicsWorld(worldOptions);
   const isCombatMode = physicsWorld.arenaMode === 'combat';
   // Keep the menu's [1]/[2]/[3] keypresses out of the first gameplay step.
@@ -224,6 +233,8 @@ async function bootstrap(): Promise<void> {
     physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
     if (isWave10Stress) {
       waveManager.startWave10Stress(physicsWorld);
+    } else {
+      physicsWorld.grantPlayerSpawnGrace(PLAYER_SPAWN_GRACE_SEC);
     }
   }
 
@@ -556,11 +567,24 @@ async function bootstrap(): Promise<void> {
       inputManager.pollSecondPlayerInput(p2InputState);
     }
 
+    if (playtest !== null) {
+      if (
+        inputState.moveX !== 0 ||
+        inputState.jumpPressed ||
+        inputState.swingTriggered ||
+        inputState.weaponSlotPressed !== 0 ||
+        inputState.resetPressed
+      ) {
+        playtest.log.noteFirstInput();
+      }
+    }
+
     if (isCombatMode && inputState.weaponSlotPressed !== 0) {
       const prevWeaponId = weaponSystem.activeWeaponId;
       const switched = weaponSystem.switchBySlot(inputState.weaponSlotPressed);
       if (switched !== null) {
         physicsWorld.equipWeapon(switched);
+        arenaScene.applyWeaponHudImmediate(switched.id);
         if (switched.id !== prevWeaponId) {
           audioManager.playSfx('ui_click');
         }
@@ -583,6 +607,14 @@ async function bootstrap(): Promise<void> {
     if (usesWaveRun) {
       const runStateBeforeUpdate = waveManager.runState;
       waveManager.update(dtSec, physicsWorld);
+      if (playtest !== null) {
+        playtest.log.setWave(waveManager.currentWave);
+        if (waveManager.runState === 'gameover') {
+          playtest.log.noteEnd('death');
+        } else if (waveManager.runState === 'victory') {
+          playtest.log.noteEnd('victory');
+        }
+      }
       if (
         isCoop &&
         runStateBeforeUpdate !== 'wave_clear' &&
@@ -787,6 +819,9 @@ async function bootstrap(): Promise<void> {
     if (killCount > 0 || playerDiedThisStep) {
       audioManager.playSfx('death');
     }
+    if (playerDiedThisStep && playtest !== null) {
+      playtest.log.noteDeath();
+    }
 
     totalFixedSteps += 1;
     return stepOut.hitStopTriggeredMs;
@@ -828,6 +863,9 @@ async function bootstrap(): Promise<void> {
     if (fpsWindowElapsedMs >= 250) {
       const instantFps = (fpsFrameCount * 1000) / fpsWindowElapsedMs;
       smoothedFps = smoothedFps * 0.4 + instantFps * 0.6;
+      if (playtest !== null) {
+        playtest.log.noteFps(instantFps);
+      }
       fpsWindowStartMs = nowMs;
       fpsFrameCount = 0;
     }
@@ -861,6 +899,9 @@ async function bootstrap(): Promise<void> {
       }
 
       if (inputManager.consumeResetPressed()) {
+        if (playtest !== null) {
+          playtest.log.noteRestart();
+        }
         bufferedImpactCount = 0;
         bufferedHazardCount = 0;
         bufferedSupplyCount = 0;
@@ -881,6 +922,9 @@ async function bootstrap(): Promise<void> {
             waveManager.startRun();
           }
           physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
+          if (!isWave10Stress) {
+            physicsWorld.grantPlayerSpawnGrace(PLAYER_SPAWN_GRACE_SEC);
+          }
         } else if (isVersus) {
           weaponSystem.reset();
           physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
@@ -971,6 +1015,7 @@ async function bootstrap(): Promise<void> {
     debugState.activeUpgrades = upgradeSystem.getTotalStacksTaken();
     debugState.activeProjectiles = physicsWorld.activeProjectiles.length;
     debugState.runGold = waveManager.runGold;
+    debugState.touchButtonsVisible = arenaScene.touchButtonsVisible;
 
     requestAnimationFrame(frameLoop);
   };
@@ -988,6 +1033,10 @@ async function bootstrap(): Promise<void> {
     );
   } else {
     arenaScene.render(physicsWorld, inputState, impactBuffer, 0, smoothedFps);
+  }
+  // Week 7 playtest: the first frame is on screen now, start the latency clock.
+  if (playtest !== null) {
+    playtest.log.noteReady();
   }
   requestAnimationFrame(frameLoop);
 }

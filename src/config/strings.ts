@@ -2,15 +2,21 @@ export const STRINGS = {
   TITLE: 'Ragdoll Rift',
   CONTROLS_HINT_DESKTOP:
     'WASD / Arrows: Move & Jump  |  Mouse / Drag: Aim & Swing  |  R: Reset',
-  CONTROLS_HINT_MOBILE: 'Left Pad: Move  |  Right Pad: Drag & Release to Swing',
+  CONTROLS_HINT_MOBILE: 'Left Pad: Move  |  SWING: Tap Attack  |  JUMP: Tap Jump',
+  TOUCH_JUMP: 'JUMP',
+  TOUCH_SWING: 'ATTACK',
   HUD_FPS: 'FPS',
   HUD_WAVE: 'Wave 1 (Prototype)',
   HUD_STRESS_MODE: 'Stress Test (10 Ragdolls)',
   HUD_DUMMIES_KNOCKED: 'Dummies Knocked',
   AUDIO_PROMPT: 'Tap / Click to enable audio',
+  ROTATE_TITLE: 'Rotate Your Device',
+  ROTATE_BODY:
+    'Ragdoll Rift is played in landscape. Turn your phone sideways to continue.',
 
   // Week 3: Combat HUD, Weapons, Enemies, Supplies & Overlays (EN-only ASCII)
   HUD_HP_LABEL: 'HP:',
+  HEAL_POPUP_SUFFIX: 'HP',
   HUD_WAVE_PREFIX: 'Wave ',
   HUD_ENEMIES_LEFT: 'Enemies:',
   HUD_WEAPON_LABEL: 'Weapon:',

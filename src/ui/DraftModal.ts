@@ -177,19 +177,19 @@ export class DraftModal {
       return;
     }
 
-    if (e.code === 'Digit1') {
+    if (e.code === 'Digit1' || e.code === 'Numpad1') {
       if (this.triggerPick(0)) {
         e.preventDefault();
       }
       return;
     }
-    if (e.code === 'Digit2') {
+    if (e.code === 'Digit2' || e.code === 'Numpad2') {
       if (this.triggerPick(1)) {
         e.preventDefault();
       }
       return;
     }
-    if (e.code === 'Digit3') {
+    if (e.code === 'Digit3' || e.code === 'Numpad3') {
       if (this.triggerPick(2)) {
         e.preventDefault();
       }
@@ -431,7 +431,7 @@ export class DraftModal {
     this.backdrop
       .clear()
       .rect(0, 0, this.viewportWidth, this.viewportHeight)
-      .fill({ color: 0x090d14, alpha: 0.78 });
+      .fill({ color: 0x090d14, alpha: 0.92 });
     this.backdrop.hitArea = new Rectangle(
       0,
       0,

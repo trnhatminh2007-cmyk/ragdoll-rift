@@ -47,6 +47,9 @@ export interface WaveWorldPort {
   ): boolean;
   getActiveEnemyCount(): number;
   getLivingEnemyCount(): number;
+  // Week 7 hotfix: clears non-boss enemies that cannot be reached, so a stuck
+  // enemy can never soft-lock the wave. Returns how many were cleared.
+  forceClearStuckEnemies?(): number;
   isPlayerDead(): boolean;
   getPlayerPosition(out: PositionSnapshot): boolean;
   getClosestPlayerPosition?(

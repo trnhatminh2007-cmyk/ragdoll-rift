@@ -344,6 +344,10 @@ const MAX_PENDING_BARREL_HITS = 8;
 const MAX_PENDING_BOUNCE_CONTACTS = 16;
 const MAX_PENDING_SPIKE_KILLS = 16;
 const BASE_AI_MOVE_IMPULSE = 1.45;
+const AI_PLATFORM_DROP_REACH_M = 0.75;
+const AI_STUCK_TRIGGER_SEC = 2.5;
+const AI_STUCK_BOSS_TRIGGER_SEC = 4.0;
+const AI_STUCK_MOVE_EPS_M = 0.35;
 const DAMAGE_SPEED_RANGE_MPS = 10.0;
 const DEFAULT_PROJECTILE_BOUND_PAD_M = 2.5;
 
@@ -1114,6 +1118,30 @@ export class PhysicsWorld implements WaveWorldPort {
     return count;
   }
 
+  /**
+   * Week 7 hotfix: clears living non-boss enemies that the player cannot reach
+   * (stuck on a platform or floating out of reach). Bosses are left alive so
+   * they can never be force-removed mid-fight. Returns how many were cleared.
+   */
+  forceClearStuckEnemies(): number {
+    let cleared = 0;
+    for (let i = 0; i < this._dummies.length; i++) {
+      const enemy = this._dummies[i];
+      if (enemy.dead || enemy.hp <= 0) {
+        continue;
+      }
+      if (
+        enemy.archetype !== null &&
+        ENEMY_ARCHETYPES[enemy.archetype].isBoss
+      ) {
+        continue;
+      }
+      this.markEnemyDead(enemy);
+      cleared += 1;
+    }
+    return cleared;
+  }
+
   isPlayerDead(): boolean {
     for (let i = 0; i < this.players.length; i++) {
       const p = this.players[i];
@@ -1215,6 +1243,22 @@ export class PhysicsWorld implements WaveWorldPort {
       healed += p.hp - prev;
     }
     return healed;
+  }
+
+  /**
+   * Week 7 playtest hotfix: give the player a short damage-free window at the
+   * start of a run so a bad first spawn cannot cost HP before the tester moves.
+   */
+  grantPlayerSpawnGrace(seconds: number): void {
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      return;
+    }
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (!p.dead) {
+        p.invulnTimerSec = Math.max(p.invulnTimerSec, seconds);
+      }
+    }
   }
 
   getPlayerHpFraction(): number {
@@ -1957,22 +2001,76 @@ export class PhysicsWorld implements WaveWorldPort {
     const dist2D = Math.hypot(dx, dy);
     const dirX = dx >= 0 ? 1 : -1;
     let moveDir = Math.abs(dx) > cfg.attackRangeM * 0.55 ? dirX : 0;
-    if (!cfg.isFlying && dy < -1.6 && Math.abs(dx) < 3.0) {
-      // Ground enemy perched on a platform above player: walk off nearest platform edge
-      for (let pIdx = 0; pIdx < ARENA_PLATFORMS.length; pIdx++) {
-        const plat = ARENA_PLATFORMS[pIdx];
-        const halfW = plat.width * 0.5;
-        if (
-          pos.y > plat.centerY &&
-          pos.x >= plat.centerX - halfW - 0.3 &&
-          pos.x <= plat.centerX + halfW + 0.3
-        ) {
-          moveDir = pos.x <= plat.centerX ? -1 : 1;
-          break;
+    if (!cfg.isFlying) {
+      // Commit to walking off the platform once started; otherwise the normal
+      // chase direction pulls the enemy back before both legs leave the edge.
+      if (fighter.platformDropDir !== 0) {
+        if (dy >= -1.0 || pos.y <= playerPos.y + 0.8) {
+          fighter.platformDropDir = 0;
+        } else {
+          moveDir = fighter.platformDropDir;
         }
       }
-      if (moveDir === 0) {
-        moveDir = dirX;
+      if (fighter.platformDropDir === 0 && dy < -1.6) {
+        for (let pIdx = 0; pIdx < ARENA_PLATFORMS.length; pIdx++) {
+          const plat = ARENA_PLATFORMS[pIdx];
+          const halfW = plat.width * 0.5;
+          if (
+            pos.y > plat.centerY &&
+            pos.x >= plat.centerX - halfW - AI_PLATFORM_DROP_REACH_M &&
+            pos.x <= plat.centerX + halfW + AI_PLATFORM_DROP_REACH_M
+          ) {
+            const leftEdge = plat.centerX - halfW;
+            const rightEdge = plat.centerX + halfW;
+            if (playerPos.x < leftEdge) {
+              fighter.platformDropDir = -1;
+            } else if (playerPos.x > rightEdge) {
+              fighter.platformDropDir = 1;
+            } else {
+              fighter.platformDropDir =
+                pos.x - leftEdge <= rightEdge - pos.x ? -1 : 1;
+            }
+            moveDir = fighter.platformDropDir;
+            break;
+          }
+        }
+      }
+    }
+
+    // Stuck recovery: a grounded enemy (or boss) that cannot get closer for a
+    // couple of seconds hops toward the player instead of idling forever.
+    if (!cfg.isFlying) {
+      const adx = pos.x - fighter.aiStuckAnchorX;
+      const ady = pos.y - fighter.aiStuckAnchorY;
+      if (adx * adx + ady * ady > AI_STUCK_MOVE_EPS_M * AI_STUCK_MOVE_EPS_M) {
+        fighter.aiStuckAnchorX = pos.x;
+        fighter.aiStuckAnchorY = pos.y;
+        fighter.aiStuckTimerSec = 0;
+      } else if (fighter.bossActionState === 'idle') {
+        fighter.aiStuckTimerSec += dtSec;
+      }
+      const stuckLimit = cfg.isBoss
+        ? AI_STUCK_BOSS_TRIGGER_SEC
+        : AI_STUCK_TRIGGER_SEC;
+      if (
+        fighter.aiStuckTimerSec >= stuckLimit &&
+        (cfg.isBoss || dist2D > cfg.attackRangeM) &&
+        fighter.jumpCooldownSec <= 0
+      ) {
+        torso.applyLinearImpulse(
+          this._scratchVecA.set(
+            dirX * 7.0 * fighter.massScale,
+            PLAYER_JUMP_IMPULSE * (cfg.isBoss ? 1.1 : 0.85) * fighter.massScale,
+          ),
+          torso.getWorldCenter(),
+          true,
+        );
+        fighter.jumpCooldownSec = 0.8;
+        fighter.grounded = false;
+        fighter.platformDropDir = 0;
+        fighter.aiStuckTimerSec = 0;
+        fighter.aiStuckAnchorX = pos.x;
+        fighter.aiStuckAnchorY = pos.y;
       }
     }
 
@@ -4485,6 +4583,10 @@ export class PhysicsWorld implements WaveWorldPort {
     f.bossCooldownSec = isBoss ? BOSS_INITIAL_COOLDOWN_SEC : 0;
     f.bossAttackCursor = 0;
     f.bossChargeDir = 1;
+    f.platformDropDir = 0;
+    f.aiStuckTimerSec = 0;
+    f.aiStuckAnchorX = sx;
+    f.aiStuckAnchorY = sy;
   }
 
   private resetBody(body: planck.Body, x: number, y: number): void {

@@ -440,13 +440,15 @@
 ## WEEK 7 — Playtest Prep & Execution
 
 ### 📅 Day 1–2 (Thứ 2–3): Prep
-- [ ] Tạo `playtests/week7_feedback.md` với template
-- [ ] Build demo version (có thể dùng `npm run dev` + tunnel qua ngrok)
+- [x] Tạo `playtests/week7_feedback.md` với template
+- [x] Build demo version (có thể dùng `npm run dev` + tunnel qua ngrok)
+- [x] Local playtest log `?playtest=1` (First Input Latency, wave, dropout, playtime, FPS + nút Copy)
+- [x] Hotfix blocker từ AI smoke test: anti-stall 20s + platform-drop/stuck-hop (B1), overlay Rotate portrait (B2), nút ATTACK/JUMP mobile (B3), Draft `Numpad3` + nền đậm (B4), log hiện giữa trận (B8), spawn grace 3s (B9), HUD vũ khí tức thì (B10), popup `+25 HP` (B11)
 - [ ] Recruit 6–8 testers:
   - 4 desktop (Laptop/PC)
   - 2–4 mobile (Android + iOS)
   - Không phải bạn thân
-- [ ] Chuẩn bị script test 15 phút
+- [x] Chuẩn bị script test 15 phút
 
 ### 📅 Day 3–5 (Thứ 4–6): Execute Playtest
 - [ ] Với mỗi tester:

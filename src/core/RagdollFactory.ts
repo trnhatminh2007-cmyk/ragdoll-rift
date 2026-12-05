@@ -154,6 +154,12 @@ export interface RagdollFighter {
   bossCooldownSec: number;
   bossAttackCursor: number;
   bossChargeDir: number;
+  /** -1/1 while committed to walking off a platform edge, 0 otherwise. */
+  platformDropDir: number;
+  /** Week 7 hotfix: detect an enemy that is not moving and nudge it loose. */
+  aiStuckTimerSec: number;
+  aiStuckAnchorX: number;
+  aiStuckAnchorY: number;
 }
 
 export interface CreateRagdollOptions {
@@ -565,6 +571,10 @@ export function createRagdoll(
     bossCooldownSec: isBoss ? BOSS_INITIAL_COOLDOWN_SEC : 0,
     bossAttackCursor: 0,
     bossChargeDir: 1,
+    platformDropDir: 0,
+    aiStuckTimerSec: 0,
+    aiStuckAnchorX: spawnX,
+    aiStuckAnchorY: spawnY,
   };
 }
 

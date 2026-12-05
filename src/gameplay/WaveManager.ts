@@ -155,6 +155,11 @@ const MAX_SUPPLY_EVENTS = 16;
 const WAVE_CLEAR_DELAY_SEC = 1.5;
 const STAGGER_SPAWN_COOLDOWN_SEC = 0.55;
 const INITIAL_IMMEDIATE_SPAWNS = 2;
+// Week 7 hotfix: if the player cannot reach a living enemy (enemy stuck on a
+// platform or floating out of reach) the wave never clears. After this much
+// time without a single kill, clear the remaining non-boss enemies so the run
+// can continue. Normal waves always register a kill well before this.
+const ANTI_STALL_NO_KILL_SEC = 20;
 
 const LEFT_SAFE_SPAWN_MIN_X = 3.0;
 const LEFT_SAFE_SPAWN_MAX_X = 11.0;
@@ -234,6 +239,7 @@ export class WaveManager {
   private _stressCycleIndex = 0;
   private _waveClearTimerSec = 0;
   private _spawnCooldownSec = 0;
+  private _noKillTimerSec = 0;
   private _supplyDropTimerSec = 0;
 
   private _waveSpawnedCount = 0;
@@ -462,6 +468,7 @@ export class WaveManager {
     }
 
     const safeDt = dtSec > 0 && Number.isFinite(dtSec) ? dtSec : 0;
+    this._noKillTimerSec += safeDt;
 
     if (this._runState === 'wave_clear') {
       this._waveClearTimerSec -= safeDt;
@@ -532,8 +539,24 @@ export class WaveManager {
       const deltaKills = waveKilled - this._waveKilledCount;
       this._totalKilled += deltaKills;
       this._waveKilledCount = waveKilled;
+      this._noKillTimerSec = 0;
       this._runGold += Math.round(ENEMY_KILL_BASE_GOLD * deltaKills * xpGoldMult);
       this._runXp += Math.round(ENEMY_KILL_BASE_XP * deltaKills * xpGoldMult);
+    }
+
+    // Week 7 hotfix: break unreachable-enemy soft-locks (e.g. an enemy stuck
+    // on a platform or floating out of reach). Only fires after the whole wave
+    // has spawned and nothing has died for a long time, so normal waves are
+    // never cut short.
+    if (
+      this._queueLength === 0 &&
+      living > 0 &&
+      this._noKillTimerSec >= ANTI_STALL_NO_KILL_SEC &&
+      world.forceClearStuckEnemies !== undefined
+    ) {
+      if (world.forceClearStuckEnemies() > 0) {
+        this._noKillTimerSec = 0;
+      }
     }
 
     if (this._queueLength === 0 && living === 0) {
@@ -634,6 +657,7 @@ export class WaveManager {
     this._waveKilledCount = 0;
     this._lastLivingCount = 0;
     this._spawnCooldownSec = 0;
+    this._noKillTimerSec = 0;
 
     const entry = WAVE_SCHEDULE[wave - 1];
     if (entry === undefined) {
