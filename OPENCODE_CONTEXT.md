@@ -44,9 +44,9 @@ Trailcode is installed: prefer `trail ask "<question>" --source`, `trail skeleto
 ## 5. Week status
 | Week | Status |
 |---|---|
-| 1–4 | Done, user signed off, pushed (`1a73c6d`) |
-| **5 Roguelite Core** | **In progress, local only, uncommitted** |
-| 6+ | Not started (2P local, mobile touch, etc. — see `Lộ trình.md`) |
+| 1–5 | Done, user signed off, pushed (`2621948`) |
+| **6 2P Local & Mobile Touch** | **Current phase, not started** |
+| 7+ | Not started (playtests, SDK, launch — see `Lộ trình.md`) |
 
 ### Week 5 scope (approved plan)
 1. **16 stackable cards** (max 3 stacks each) in `src/gameplay/UpgradeSystem.ts`:
@@ -62,16 +62,16 @@ Trailcode is installed: prefer `trail ask "<question>" --source`, `trail skeleto
 - Milestone 1 (cards, pity, reroll, `UpgradeModifiers`) — done.
 - Milestone 2 (card effects + boss mechanics in `PhysicsWorld.ts`, `WaveManager.ts`, `WaveTypes.ts`, `RagdollFactory.ts`; `BALANCE.md`) — done.
 - Milestone 3 code exists: `src/ui/DraftModal.ts` (~800 lines) is created and wired into `ArenaScene.ts` (`showDraftModal`, `hideDraftModal`, `hitTest`, layout, update) and `main.ts` (`UpgradeSystem` instance, `getCardStackCount`).
-- 2026-12-05 verification: `npm run typecheck` + `typecheck:worker` 0 errors, `vitest` **13 files / 86 tests pass** (new `week5-draft-ui` 6 tests), `npm run build` **1.466 MiB**. Live preview (in-app Chromium): default combat 60.1 FPS focused, draft opened after Wave 2, physics paused while drafting, pointer + keyboard pick applied a card and advanced the wave, `?stress=wave10` 72 bodies / 10 ragdolls, 0 console errors. `DraftModal.triggerPick` now rejects non-integer slot indices.
+- 2026-12-05 verification: `npm run typecheck` + `typecheck:worker` 0 errors, `vitest` **13 files / 86 tests pass** (new `week5-draft-ui` 6 tests), `npm run build` **1.466 MiB**. Live preview: default combat + draft after Wave 2 (physics paused while drafting; pointer + keyboard pick applied a card and advanced the wave), 0 console errors. `?stress=wave10` measured with Playwright Chromium 158: **60.11 FPS Dev / 60.03 FPS 4x CPU throttle / 60.10 FPS Mobile 390x844 DPR 1.5 emulated** (10 s rAF, max frame 17.8 / 33.2 / 16.9 ms, 0 frames >50 ms), 72 bodies / 10 ragdolls, Fireball pool peaked at 2 then recycled to 0. `DraftModal.triggerPick` now rejects non-integer slot indices.
 
-### What is still TODO for Week 5
+### Week 5 close-out
 1. ~~Review M3 integration end to end~~ — verified in code + integration test (trigger waves, pause, pick modifiers, reroll cap, keyboard, touch layout, `R` reset via `startRun()` → `upgradeSystem.reset()`).
 2. ~~Write `tests/week5-draft-ui.test.ts`~~ — done (6 tests).
 3. ~~Architecture assertion for `UpgradeSystem.ts`~~ — explicit test added in `tests/architecture.test.ts`.
-4. **Live verification**: default combat, draft after Wave 2, pointer/keyboard pick, stress modes and 0 console errors all pass. **Stress FPS tiers remain unmeasured** because the in-app browser throttles background rAF to ~1 FPS; re-run with Playwright MCP (or the user's Chrome) before claiming `?stress=wave10` FPS ≥ 58.
-5. Build size confirmed 1.466 MiB ≤ 3.00 MB; old modes confirmed working.
-6. ~~Update `BALANCE.md` / `BUILD_LOG.md`~~ — Week 5 FPS/verification line added; balance numbers unchanged.
-7. Report to the user, then **stop and wait** for "go chốt tuần 5". Do not commit or push before that.
+4. ~~Live verification~~ — done with Playwright Chromium 158.0.8127.108 on `?stress=wave10` (10 s rAF): **Tier 1 60.11 FPS**, **Tier 2 4x throttle 60.03 FPS**, **Tier 3 Mobile 390x844 DPR 1.5 60.10 FPS**, 0 frames >50 ms, Fireball pool peaks at 2 then recycles to 0, 0 console/page errors. All within C5 thresholds (≥58 / ≥55 / ≥50).
+5. Build size confirmed 1.466 MiB ≤ 3.00 MB; old modes (`?stress=10`, `?mode=sandbox`) confirmed working.
+6. ~~Update `BALANCE.md` / `BUILD_LOG.md`~~ — Week 5 FPS line now has the 3-tier numbers; balance numbers unchanged.
+7. **Week 5 closed and pushed** (`2621948`) after the user said "go chốt tuần 5". Current phase is `WEEK 6`; start Week 6 only when the user asks.
 
 ## 6. Commands (Windows PowerShell 5.1: no `&&`, no `head`)
 ```powershell
