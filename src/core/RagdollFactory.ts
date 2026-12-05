@@ -142,6 +142,7 @@ export interface RagdollFighter {
   knockCount: number;
   walkPhase: number;
   swingBoostTimerSec: number;
+  swingContactTimerSec: number;
   swingDir: number;
   smoothedAimAngleRad: number;
   aimInitialized: boolean;
@@ -552,6 +553,7 @@ export function createRagdoll(
     knockCount: 0,
     walkPhase: 0,
     swingBoostTimerSec: 0,
+    swingContactTimerSec: 0,
     swingDir: 1,
     smoothedAimAngleRad: 0,
     aimInitialized: false,

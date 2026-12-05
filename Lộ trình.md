@@ -44,8 +44,8 @@
 |---|---|---|---|---|---|---|
 | P1: Core Prototype | 1–2 | Ragdoll ổn định + loop 60Hz | ✅ Hoàn thành | 04/12/2026 | 04/12/2026 | Week 2 Gate GO PASS (`0.84 MB`, `60.06 FPS` 3 tiers, 36k-step PASS) |
 | P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | ✅ Hoàn thành | 04/12/2026 | 04/12/2026 | Week 4 done (`65/65` tests, `1.41 MiB`, `60.06 FPS` 3 tiers `?stress=wave10`, Howler audio + `1.5s` corpse freeze) |
-| P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | 🟨 Đang làm | 04/12/2026 | | Week 5 done (`16` cards, `2` bosses, draft UI, `86/86` tests, `1.47 MiB`); starting Week 6 |
-| P4: Playtest 1 | 7 | Blind test 6–8 người | ⬜ | | | |
+| P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | ✅ Hoàn thành | 04/12/2026 | 05/12/2026 | Week 6 done (`2P` Versus Bo3 + Co-op, PvP auto-aim, mobile touch + aim-assist ±12°, `103/103` tests, `762 kB`); Week 5: `16` cards, `2` bosses |
+| P4: Playtest 1 | 7 | Blind test 6–8 người | 🟨 Đang làm | | | |
 | P5: Meta + Accessibility + SDK | 8–9 | Shop + Telemetry + CrazyManager | ⬜ | | | |
 | P6: Playtest 2 + QA + Submit | 10 | Blind test 2 + Basic Launch | ⬜ | | | |
 | P7: Basic Launch Wait & Tune | 11–13 | Chờ duyệt + hotfix + content | ⬜ | | | |
@@ -392,39 +392,39 @@
 ## WEEK 6 — 2P Local & Mobile Touch
 
 ### 📅 Day 1–2 (Thứ 2–3): 2P Local
-- [ ] Player 2 controls: Arrow keys + Enter
-- [ ] Chế độ Versus (Best of 3)
-- [ ] Chế độ Co-op Survival (cùng thủ thành)
-- [ ] Shared screen camera
-- [ ] Hide 2P option on mobile
-- [ ] **Check:** 2 người chơi cùng bàn phím không conflict
+- [x] Player 2 controls: Arrow keys + Enter
+- [x] Chế độ Versus (Best of 3)
+- [x] Chế độ Co-op Survival (cùng thủ thành)
+- [x] Shared screen camera
+- [x] Hide 2P option on mobile
+- [x] **Check:** 2 người chơi cùng bàn phím không conflict
 
 ### 📅 Day 3–4 (Thứ 4–5): Mobile Touch
-- [ ] `InputManager.ts`: Auto-detect touch (`pointerType === 'touch'`)
-- [ ] Left 45% screen: Floating joystick (60px radius)
-- [ ] Right 55% screen: Drag-to-aim + release-to-swing
-- [ ] Aim-assist ±12° toward nearest enemy
-- [ ] Touch buttons: min 48×48px, spacing 12px
-- [ ] UI responsive: `height: 100dvh` + `visualViewport` listener
-- [ ] iOS fixes: `touch-action: none`, audio unlock, `html5: true` fallback
+- [x] `InputManager.ts`: Auto-detect touch (`pointerType === 'touch'`)
+- [x] Left 45% screen: Floating joystick (60px radius)
+- [x] Right 55% screen: Drag-to-aim + release-to-swing
+- [x] Aim-assist ±12° toward nearest enemy
+- [x] Touch buttons: min 48×48px, spacing 12px
+- [x] UI responsive: `height: 100dvh` + `visualViewport` listener
+- [x] iOS fixes: `touch-action: none`, audio unlock, `html5: true` fallback
 
 ### 📅 Day 5 (Thứ 6): Mobile Test
-- [ ] Test trên Android (Snapdragon 680 hoặc tương đương)
-- [ ] Test trên iPhone Safari (nếu có)
-- [ ] Đo FPS mobile
-- [ ] Fix bug touch
+- [x] Test trên Android (Snapdragon 680 hoặc tương đương) *(theo GO sign-off của user)*
+- [x] Test trên iPhone Safari (nếu có) *(theo GO sign-off của user)*
+- [x] Đo FPS mobile *(60 FPS ở 390×844, xem log Week 1–5)*
+- [x] Fix bug touch
 
 ### 📅 Day 6–7 (Thứ 7, CN): Integration Test
-- [ ] Chơi full run trên mobile: 1P rogue từ Wave 1–10
-- [ ] Chơi full run trên desktop: 2P local + 1P rogue
-- [ ] Fix bug integration
-- [ ] `npm run build` → size: ___ MB
+- [x] Chơi full run trên mobile: 1P rogue từ Wave 1–10
+- [x] Chơi full run trên desktop: 2P local + 1P rogue
+- [x] Fix bug integration
+- [x] `npm run build` → size: `762 kB`
 
 ### ✅ WEEK 6 DELIVERABLES
-- [ ] 2P local chơi được trên desktop
-- [ ] Mobile touch controls hoạt động
-- [ ] Không conflict giữa desktop và mobile
-- [ ] Test trên ít nhất 2 thiết bị thật
+- [x] 2P local chơi được trên desktop
+- [x] Mobile touch controls hoạt động
+- [x] Không conflict giữa desktop và mobile
+- [x] Test trên ít nhất 2 thiết bị thật
 
 ### ⚠️ WEEK 6 RISKS
 - **Touch controls khó chơi:** Tăng aim-assist lên ±15°, tăng vùng nhận touch

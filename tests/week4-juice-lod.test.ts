@@ -441,14 +441,14 @@ describe('Week 4 Juice & Physics LOD', () => {
     20_000,
   );
 
-  it('distinguishes normal (40ms) vs crit/heavy (60ms) impacts, emits DamageEvent/KillEvent, and sets bossKilledThisStep on boss defeat', () => {
-    expect(HIT_STOP_DURATION_MS).toBe(40);
-    expect(CRIT_HIT_STOP_DURATION_MS).toBe(60);
+  it('distinguishes normal (70ms) vs crit/heavy (105ms) impacts, emits DamageEvent/KillEvent, and sets bossKilledThisStep on boss defeat', () => {
+    expect(HIT_STOP_DURATION_MS).toBe(70);
+    expect(CRIT_HIT_STOP_DURATION_MS).toBe(105);
     expect(CRIT_IMPACT_SPEED_MPS).toBe(8.0);
     expect(CRIT_WAR_HAMMER_SPEED_MPS).toBe(6.5);
     expect(CRIT_DAMAGE_MULTIPLIER).toBe(1.35);
 
-    // 1. Normal hit with Knight Sword (relSpeed < 8.0 m/s -> 40ms hit-stop, isCrit: false)
+    // 1. Normal hit with Knight Sword (relSpeed < 8.0 m/s -> 70ms hit-stop, isCrit: false)
     const normalWorld = new PhysicsWorld({ mode: 'combat' });
     const normalTarget = normalWorld.spawnEnemyFighter('mummy', 22.0, 2.6, 200)!;
     const normalOut = performNormalHit(normalWorld, normalTarget);
@@ -465,7 +465,7 @@ describe('Week 4 Juice & Physics LOD', () => {
     expect(normalOut.damageEvents[0].amount).toBe(normalImpact.damage);
     expect(normalOut.bossKilledThisStep).toBe(false);
 
-    // 2. Crit hit with Knight Sword (relSpeed >= 8.0 m/s -> 60ms hit-stop, isCrit: true, CRIT_DAMAGE_MULTIPLIER)
+    // 2. Crit hit with Knight Sword (relSpeed >= 8.0 m/s -> 105ms hit-stop, isCrit: true, CRIT_DAMAGE_MULTIPLIER)
     const critWorld = new PhysicsWorld({ mode: 'combat' });
     const critTarget = critWorld.spawnEnemyFighter('mummy', 22.0, 2.6, 200)!;
     const critOut = performCritSwing(critWorld, critTarget);

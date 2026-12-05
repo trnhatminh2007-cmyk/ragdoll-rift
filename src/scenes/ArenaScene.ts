@@ -128,6 +128,18 @@ export interface CombatSceneRenderState {
   draftOfferedCards?: readonly UpgradeCardId[];
   draftRerollsRemaining?: number;
   runGold?: number;
+
+  // Week 6: local 2P HUD & Versus Best-of-3 scoreboard
+  hasSecondPlayer?: boolean;
+  player2Hp?: number;
+  player2MaxHp?: number;
+  isVersus?: boolean;
+  duelRound?: number;
+  duelP1Wins?: number;
+  duelP2Wins?: number;
+  duelPhase?: 'fight' | 'round_end' | 'match_over';
+  duelRoundWinner?: 0 | 1 | 2;
+  duelMatchWinner?: 0 | 1 | 2;
 }
 
 interface FighterVisual {
@@ -358,6 +370,18 @@ export class ArenaScene {
   private bossBarWidthPx = 280;
   private waveClearBannerText!: Text;
 
+  // Week 6: local P2 status bar + Versus score/banner
+  private hasSecondPlayer = false;
+  private isVersusMode = false;
+  private p2HpBarBg!: Graphics;
+  private p2HpBarFill!: Graphics;
+  private p2HpText!: Text;
+  private duelScoreText!: Text;
+  private duelBannerText!: Text;
+  private lastDisplayedDuelKey = '';
+  private lastDisplayedP2Hp = -1;
+  private lastDisplayedP2MaxHp = -1;
+
   private readonly overlayContainer = new Container();
   private overlayBackdrop!: Graphics;
   private overlayPanel!: Graphics;
@@ -501,6 +525,8 @@ export class ArenaScene {
     this.audioController = audioController ?? null;
     this.isCombatMode = physics.arenaMode === 'combat';
     this.isWave10Stress = Boolean(options?.isWave10Stress);
+    this.hasSecondPlayer = physics.player2 !== null;
+    this.isVersusMode = physics.localMultiplayerMode === 'versus';
     this.displayedWeaponId = physics.getActiveWeaponId();
 
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -1405,20 +1431,29 @@ export class ArenaScene {
 
   private createFighterVisual(fighter: RagdollFighter): FighterVisual {
     const isPlayer = fighter.isPlayer;
+    // P1 keeps the cyan identity; the local P2 duelist uses lime so both
+    // player ragdolls stay readable against the orange/purple enemies.
+    const isPlayer2 = isPlayer && fighter.fighterId !== 1;
     const archCfg =
       !isPlayer && fighter.archetype !== null
         ? ENEMY_ARCHETYPES[fighter.archetype]
         : null;
 
-    const primary = isPlayer
-      ? PALETTE.PLAYER_PRIMARY
-      : (archCfg?.primaryColor ?? PALETTE.ENEMY_PRIMARY);
-    const accent = isPlayer
-      ? PALETTE.PLAYER_ACCENT
-      : (archCfg?.accentColor ?? PALETTE.ENEMY_ACCENT);
-    const outline = isPlayer
-      ? PALETTE.PLAYER_OUTLINE
-      : (archCfg?.outlineColor ?? PALETTE.ENEMY_OUTLINE);
+    const primary = isPlayer2
+      ? PALETTE.PLAYER2_PRIMARY
+      : isPlayer
+        ? PALETTE.PLAYER_PRIMARY
+        : (archCfg?.primaryColor ?? PALETTE.ENEMY_PRIMARY);
+    const accent = isPlayer2
+      ? PALETTE.PLAYER2_ACCENT
+      : isPlayer
+        ? PALETTE.PLAYER_ACCENT
+        : (archCfg?.accentColor ?? PALETTE.ENEMY_ACCENT);
+    const outline = isPlayer2
+      ? PALETTE.PLAYER2_OUTLINE
+      : isPlayer
+        ? PALETTE.PLAYER_OUTLINE
+        : (archCfg?.outlineColor ?? PALETTE.ENEMY_OUTLINE);
     const strokeW = isPlayer || archCfg?.isBoss ? 3.5 : 3;
     const s = fighter.scale;
 
@@ -1591,7 +1626,9 @@ export class ArenaScene {
 
     this.controlsText = new Text({
       text: this.isCombatMode
-        ? STRINGS.CONTROLS_HINT_COMBAT_DESKTOP
+        ? this.hasSecondPlayer
+          ? STRINGS.CONTROLS_HINT_TWO_PLAYER
+          : STRINGS.CONTROLS_HINT_COMBAT_DESKTOP
         : STRINGS.CONTROLS_HINT_DESKTOP,
       style: hintStyle,
     });
@@ -1770,6 +1807,54 @@ export class ArenaScene {
     this.waveClearBannerText.anchor.set(0.5, 0);
     this.waveClearBannerText.visible = false;
     this.combatHudContainer.addChild(this.waveClearBannerText);
+
+    // Week 6: P2 HP bar (only visible when a local second player exists)
+    this.p2HpBarBg = new Graphics()
+      .roundRect(0, 0, this.hpBarWidthPx, 14, 4)
+      .fill(0x141923)
+      .stroke({ color: PALETTE.PLAYER2_OUTLINE, width: 1.5, alpha: 0.75 });
+    this.p2HpBarFill = new Graphics()
+      .roundRect(0, 0, this.hpBarWidthPx - 4, 10, 3)
+      .fill(PALETTE.PLAYER2_PRIMARY);
+    this.p2HpText = new Text({
+      text: `${STRINGS.DUEL_P2} 100 / 100`,
+      style: hudStyle,
+    });
+    this.p2HpBarBg.visible = false;
+    this.p2HpBarFill.visible = false;
+    this.p2HpText.visible = false;
+    this.combatHudContainer.addChild(this.p2HpBarBg);
+    this.combatHudContainer.addChild(this.p2HpBarFill);
+    this.combatHudContainer.addChild(this.p2HpText);
+
+    // Week 6: Versus scoreboard (top-center) + round/match banner
+    this.duelScoreText = new Text({
+      text: `${STRINGS.DUEL_P1} 0 - 0 ${STRINGS.DUEL_P2}`,
+      style: new TextStyle({
+        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontSize: 18,
+        fontWeight: '800',
+        fill: PALETTE.PLAYER2_PRIMARY,
+      }),
+    });
+    this.duelScoreText.anchor.set(0.5, 0);
+    this.duelScoreText.visible = false;
+    this.duelBannerText = new Text({
+      text: '',
+      style: new TextStyle({
+        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontSize: 30,
+        fontWeight: '800',
+        fill: PALETTE.PLAYER2_PRIMARY,
+        align: 'center',
+        wordWrap: true,
+        wordWrapWidth: 520,
+      }),
+    });
+    this.duelBannerText.anchor.set(0.5, 0.5);
+    this.duelBannerText.visible = false;
+    this.combatHudContainer.addChild(this.duelScoreText);
+    this.combatHudContainer.addChild(this.duelBannerText);
 
     // Top-center Boss HP Bar
     this.bossNameText = new Text({
@@ -2014,11 +2099,30 @@ export class ArenaScene {
     this.hpBarFill.position.set(padX + 2, hpBarY + 2);
     this.hpText.position.set(padX + this.hpBarWidthPx + 8, hpBarY - 1);
 
-    this.waveStatusText.position.set(padX, hpBarY + 20);
-    this.weaponLabelText.position.set(padX, hpBarY + 42);
+    const stackedHpOffset = this.hasSecondPlayer ? 20 : 0;
+    if (this.hasSecondPlayer) {
+      this.p2HpBarBg
+        .clear()
+        .roundRect(0, 0, this.hpBarWidthPx, 14, 4)
+        .fill(0x141923)
+        .stroke({ color: PALETTE.PLAYER2_OUTLINE, width: 1.5, alpha: 0.75 });
+      this.p2HpBarFill
+        .clear()
+        .roundRect(0, 0, this.hpBarWidthPx - 4, 10, 3)
+        .fill(PALETTE.PLAYER2_PRIMARY);
+      this.p2HpBarBg.position.set(padX, hpBarY + 20);
+      this.p2HpBarFill.position.set(padX + 2, hpBarY + 22);
+      this.p2HpText.position.set(padX + this.hpBarWidthPx + 8, hpBarY + 19);
+    }
+    this.p2HpBarBg.visible = this.hasSecondPlayer;
+    this.p2HpBarFill.visible = this.hasSecondPlayer;
+    this.p2HpText.visible = this.hasSecondPlayer;
+
+    this.waveStatusText.position.set(padX, hpBarY + 20 + stackedHpOffset);
+    this.weaponLabelText.position.set(padX, hpBarY + 42 + stackedHpOffset);
 
     // 3 weapon selector pills (>= 48px height touch target on mobile)
-    const pillsTopY = hpBarY + 64;
+    const pillsTopY = hpBarY + 64 + stackedHpOffset;
     const pillGap = isCompact ? 6 : 8;
     const availableW = Math.max(180, this.viewportWidth - padX * 2);
     const pillW = isCompact
@@ -2090,6 +2194,20 @@ export class ArenaScene {
     this.waveClearBannerText.position.set(
       bossCenterX,
       isCompact ? pillsTopY + pillH + 18 : padY + 42,
+    );
+
+    // Versus scoreboard stays top-center; the round banner sits mid-screen.
+    this.duelScoreText.position.set(
+      bossCenterX,
+      isCompact ? pillsTopY + pillH + 16 : padY,
+    );
+    this.duelBannerText.position.set(
+      bossCenterX,
+      this.viewportHeight * 0.32,
+    );
+    this.duelBannerText.style.wordWrapWidth = Math.min(
+      520,
+      this.viewportWidth - padX * 2,
     );
 
     // Victory / Game Over Overlay
@@ -2404,7 +2522,7 @@ export class ArenaScene {
       const speedNorm = ev.isCrit
         ? clamp((ev.relSpeed - 5) / 10, 0, 1)
         : clamp((ev.relSpeed - 2) / 8, 0, 1);
-      const impactShake = ev.isCrit ? 8 + speedNorm * 8 : 2 + speedNorm * 5;
+      const impactShake = ev.isCrit ? 12 + speedNorm * 10 : 4 + speedNorm * 8;
       this.shakeIntensityPx = Math.min(
         MAX_SHAKE_PX,
         this.shakeIntensityPx + impactShake,
@@ -3715,6 +3833,20 @@ export class ArenaScene {
         this.hpBarFill.scale.x = hpRatio;
       }
 
+      if (this.hasSecondPlayer && combatState !== undefined) {
+        const p2MaxHp =
+          combatState.player2MaxHp !== undefined && combatState.player2MaxHp > 0
+            ? combatState.player2MaxHp
+            : 1;
+        const p2Hp = combatState.player2Hp ?? 0;
+        const p2Ratio = clamp(p2Hp / p2MaxHp, 0, 1);
+        if (this.p2HpBarFill.scale.x !== p2Ratio) {
+          this.p2HpBarFill.scale.x = p2Ratio;
+        }
+      }
+
+      this.duelScoreText.visible = this.isVersusMode;
+
       if (combatState !== undefined) {
         const boss = combatState.activeBoss;
         if (boss !== null && boss.maxHp > 0) {
@@ -3774,7 +3906,9 @@ export class ArenaScene {
       this.controlsText.text = input.isTouchActive
         ? STRINGS.CONTROLS_HINT_MOBILE
         : this.isCombatMode
-          ? STRINGS.CONTROLS_HINT_COMBAT_DESKTOP
+          ? this.hasSecondPlayer
+            ? STRINGS.CONTROLS_HINT_TWO_PLAYER
+            : STRINGS.CONTROLS_HINT_COMBAT_DESKTOP
           : STRINGS.CONTROLS_HINT_DESKTOP;
       this.layoutMuteButton(16, 12);
       this.layoutCombatHud(16, 12);
@@ -3820,9 +3954,11 @@ export class ArenaScene {
     ) {
       this.lastDisplayedWave = combatState.wave;
       this.lastDisplayedEnemiesLeft = combatState.enemiesRemaining;
-      this.waveStatusText.text = isStressWave10
-        ? `${STRINGS.HUD_STRESS_WAVE10_MODE}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`
-        : `${STRINGS.HUD_WAVE_PREFIX}${combatState.wave} / ${combatState.totalWaves}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`;
+      this.waveStatusText.text = combatState.isVersus
+        ? `${STRINGS.DUEL_ROUND_PREFIX}${combatState.duelRound ?? 1}`
+        : isStressWave10
+          ? `${STRINGS.HUD_STRESS_WAVE10_MODE}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`
+          : `${STRINGS.HUD_WAVE_PREFIX}${combatState.wave} / ${combatState.totalWaves}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`;
       this.fitLeftHudTextsToMuteBoundary(16);
     }
 
@@ -3858,6 +3994,65 @@ export class ArenaScene {
           : PALETTE.ENEMY_PRIMARY;
         this.overlayStatsText.text = `${STRINGS.OVERLAY_WAVE_REACHED}: ${combatState.wave} / ${combatState.totalWaves}\n${STRINGS.OVERLAY_DEFEATED}: ${combatState.totalKilled}`;
       }
+    }
+
+    if (this.hasSecondPlayer) {
+      const p2Hp = combatState.player2Hp ?? 0;
+      const p2MaxHp = combatState.player2MaxHp ?? 1;
+      if (
+        p2Hp !== this.lastDisplayedP2Hp ||
+        p2MaxHp !== this.lastDisplayedP2MaxHp
+      ) {
+        this.lastDisplayedP2Hp = p2Hp;
+        this.lastDisplayedP2MaxHp = p2MaxHp;
+        this.p2HpText.text = `${STRINGS.DUEL_P2} ${p2Hp} / ${p2MaxHp}`;
+      }
+    }
+
+    if (combatState.isVersus) {
+      const p1Wins = combatState.duelP1Wins ?? 0;
+      const p2Wins = combatState.duelP2Wins ?? 0;
+      const phase = combatState.duelPhase ?? 'fight';
+      const roundWinner = combatState.duelRoundWinner ?? 0;
+      const matchWinner = combatState.duelMatchWinner ?? 0;
+      const duelKey = `${p1Wins}:${p2Wins}:${phase}:${roundWinner}:${matchWinner}:${combatState.duelRound ?? 1}`;
+      if (duelKey !== this.lastDisplayedDuelKey) {
+        this.lastDisplayedDuelKey = duelKey;
+        this.duelScoreText.text = `${STRINGS.DUEL_P1} ${p1Wins} - ${p2Wins} ${STRINGS.DUEL_P2}`;
+        this.duelScoreText.style.fill =
+          p2Wins > p1Wins ? PALETTE.PLAYER2_PRIMARY : PALETTE.PLAYER_PRIMARY;
+
+        if (phase === 'match_over') {
+          this.duelBannerText.visible = true;
+          this.duelBannerText.text =
+            matchWinner === 2
+              ? `${STRINGS.DUEL_P2}${STRINGS.DUEL_WINS_MATCH}`
+              : `${STRINGS.DUEL_P1}${STRINGS.DUEL_WINS_MATCH}`;
+          this.duelBannerText.style.fill =
+            matchWinner === 2
+              ? PALETTE.PLAYER2_PRIMARY
+              : PALETTE.PLAYER_PRIMARY;
+        } else if (phase === 'round_end') {
+          this.duelBannerText.visible = true;
+          this.duelBannerText.text =
+            roundWinner === 0
+              ? STRINGS.DUEL_DRAW_ROUND
+              : roundWinner === 2
+                ? `${STRINGS.DUEL_P2}${STRINGS.DUEL_WINS_ROUND}`
+                : `${STRINGS.DUEL_P1}${STRINGS.DUEL_WINS_ROUND}`;
+          this.duelBannerText.style.fill =
+            roundWinner === 2
+              ? PALETTE.PLAYER2_PRIMARY
+              : roundWinner === 1
+                ? PALETTE.PLAYER_PRIMARY
+                : PALETTE.PLAYER_OUTLINE;
+        } else {
+          this.duelBannerText.visible = false;
+          this.duelBannerText.text = '';
+        }
+      }
+    } else {
+      this.duelBannerText.visible = false;
     }
   }
 

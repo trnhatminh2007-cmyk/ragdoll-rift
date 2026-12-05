@@ -89,4 +89,27 @@ export const STRINGS = {
   UPGRADE_DESC_MAGNET: 'Pulls nearby apples & bombs toward you.',
   UPGRADE_NAME_XP_GOLD_GAIN: 'XP / Gold +50%',
   UPGRADE_DESC_XP_GOLD_GAIN: 'Boosts Gold & XP earned from kills & waves.',
+
+  // Week 6: Local 2P mode select, versus scoreboard & co-op HUD (EN-only ASCII)
+  MODE_SELECT_TITLE: 'Ragdoll Rift',
+  MODE_SELECT_SUBTITLE: 'Choose a game mode',
+  MODE_SELECT_SOLO: 'Solo Run',
+  MODE_SELECT_SOLO_DESC: 'Roguelite waves 1-10, keyboard or touch.',
+  MODE_SELECT_VERSUS: 'Versus (Best of 3)',
+  MODE_SELECT_VERSUS_DESC: 'Local duel. First to 2 round wins takes the match.',
+  MODE_SELECT_COOP: 'Co-op Survival',
+  MODE_SELECT_COOP_DESC: 'Two players hold the arena together through 10 waves.',
+  MODE_SELECT_TOUCH_NOTE: 'Local 2-player modes need a keyboard and are hidden on touch devices.',
+  MODE_SELECT_P1_KEYS: 'P1: WASD + Space, mouse aim, 1-3 weapons',
+  MODE_SELECT_P2_KEYS: 'P2: Arrow keys + Enter to swing. Both fighters auto-aim in PvP.',
+  CONTROLS_HINT_TWO_PLAYER:
+    'P1: WASD + Space + Click  |  P2: Arrows + Enter  |  Auto-aim  |  Tab: P1 mouse  |  R: Restart',
+  DUEL_P1: 'P1',
+  DUEL_P2: 'P2',
+  DUEL_ROUND_PREFIX: 'Round ',
+  DUEL_WINS_ROUND: ' WINS ROUND',
+  DUEL_DRAW_ROUND: 'ROUND DRAW',
+  DUEL_WINS_MATCH: ' WINS THE MATCH',
+  DUEL_SCORE_LABEL: 'Score',
+  DUEL_ROUNDS_LABEL: 'Rounds',
 } as const;

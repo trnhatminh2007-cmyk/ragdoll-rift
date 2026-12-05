@@ -1,4 +1,4 @@
-# OPENCODE_CONTEXT.md — Ragdoll Rift handoff (Week 5 in progress)
+# OPENCODE_CONTEXT.md — Ragdoll Rift handoff (Week 5 done, Week 6 next)
 
 > Written 2026-12-05 so another agent (opencode) can continue while the Antigravity `/teamwork` quota recovers.
 > Read this file first, then `Context.md` (spec, source of truth) and `Lộ trình.md` (roadmap). Reply in Vietnamese to the user.
@@ -6,13 +6,13 @@
 ## 1. Project
 - **Ragdoll Rift** (formerly "Wobble Brawl: Rogue Arena"): 2D ragdoll-physics roguelite brawler for **CrazyGames** (web, desktop + mobile).
 - Stack (locked): TypeScript strict + Vite (`base: './'`), `pixi.js` v8, `planck` (Box2D), `howler`, Cloudflare Worker + D1 telemetry. **No Matter.js.**
-- Repo: `https://github.com/trnhatminh2007-cmyk/ragdoll-rift.git`, branch `main`, last pushed commit `1a73c6d` (end of Week 4).
+- **Repo**: `https://github.com/trnhatminh2007-cmyk/ragdoll-rift.git`, branch `main`, last pushed commit `0cc1f49` (end of Week 5 + 3-tier stress FPS log).
 - Live telemetry Worker: `https://wobble-brawl-telemetry.wobble-brawl.workers.dev` (D1 `wobble_brawl_telemetry`).
 
 ## 2. Hard rules from the user (never break)
-1. **Work one week at a time.** Move to the next week only when every task of the current week is done, error-free and working. Do not start Week 6 work yet.
+1. **Work one week at a time.** Move to the next week only when every task of the current week is done, error-free and working. Week 6 is the current phase — start it only when the user says so.
 2. Stop at each week gate and wait for the user to playtest and say **"go chốt tuần N"**. Only then: update `Context.md` §0 phase, tick `Lộ trình.md`, run `trail build`, commit, push.
-3. **Do not commit or push Week 5 yet.** Keep `Context.md` §0 at `WEEK 5` until the user says "go chốt tuần 5".
+3. **Week 5 is closed and pushed** (`2621948`, then `0cc1f49` for the FPS log). Don't touch `Context.md` §0 until Week 6 is signed off.
 4. Scope lock: max **16 upgrade cards**, EN-only strings, no online multiplayer, new ideas go to `BACKLOG.md`.
 5. Keep answers short. Give file links. Don't dump long logs.
 
@@ -88,7 +88,7 @@ and set `$env:GIT_TERMINAL_PROMPT="0"` (GitHub login is already cached by Git Cr
 `Lộ trình.md` has a non-ASCII name; if it ever shows as deleted run `git -c core.quotepath=false checkout HEAD -- "Lộ trình.md"`.
 
 ## 7. Closing a week (only after the user says "go chốt tuần N")
-1. `Context.md` §0 `Current Phase` → next week; update the phase test in `tests/architecture.test.ts` (currently expects `WEEK 5`, not `WEEK 6`).
+1. `Context.md` §0 `Current Phase` → next week; update the phase test in `tests/architecture.test.ts` (it currently expects `WEEK 6`, not `WEEK 7`).
 2. Tick the week's checklist and Phase Overview in `Lộ trình.md`.
 3. `npm run typecheck`, `npm test`, `npm run build`, `trail build`.
 4. `git add -A`, commit with `[FEAT] ...`, `git push origin main`.

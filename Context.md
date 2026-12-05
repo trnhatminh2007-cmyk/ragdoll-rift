@@ -8,7 +8,7 @@
 ---
 
 ## 0. ACTIVE PROJECT STATE (CHECK BEFORE EVERY TASK)
-- **Current Phase:** `WEEK 6 — 2P Local & Mobile Touch (Phase 3: Roguelite + 2P + Mobile)` *(Updated after Week 5 GO sign-off)*
+- **Current Phase:** `WEEK 7 — Playtest Prep & Execution (Phase 4: Blind Playtest 1)` *(Updated after Week 6 GO sign-off)*
 - **Next Gate:** `Playtest 1 Gate (Week 7)` (6–8 blind testers, `≥ 50%` "Yes" replay, Wave 1–2 dropout `< 45%`, First Input Latency `≤ 5s`).
 - **Scope Lock:** **STRICTLY LOCKED**. Do NOT add unscheduled features, extra languages, online servers, or >16 cards. Log any new ideas in `BACKLOG.md`.
 

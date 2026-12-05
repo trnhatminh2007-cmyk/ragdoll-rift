@@ -277,7 +277,7 @@ describe('Week 4 Gate 2 Challenger Probes', () => {
     const ts = new FixedTimestep();
     const dts: number[] = [];
 
-    // Step triggers both 60ms hit-stop and 0.3s slow-mo
+    // Step triggers both hit-stop and 0.3s slow-mo
     const s0 = ts.advance(FIXED_DT, (dt) => {
       dts.push(dt);
       ts.triggerSlowMo(BOSS_KILL_SLOW_MO_DURATION_SEC, BOSS_KILL_SLOW_MO_SCALE);
@@ -287,8 +287,9 @@ describe('Week 4 Gate 2 Challenger Probes', () => {
     expect(ts.hitStopRemainingMs).toBe(CRIT_HIT_STOP_DURATION_MS);
     expect(ts.slowMoRemainingSec).toBeCloseTo(BOSS_KILL_SLOW_MO_DURATION_SEC, 6);
 
-    // 3 frames of 20ms = 60ms hit-stop: slowMoRemainingSec remains untouched at 0.3s
-    for (let i = 0; i < 3; i++) {
+    // Drain the hit-stop in 20ms frames: slowMoRemainingSec stays untouched
+    const hitStopFrames = Math.ceil(CRIT_HIT_STOP_DURATION_MS / 20);
+    for (let i = 0; i < hitStopFrames; i++) {
       expect(ts.advance(20, () => 0)).toBe(0);
     }
     expect(ts.hitStopRemainingMs).toBe(0);

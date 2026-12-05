@@ -1,5 +1,6 @@
 import * as planck from 'planck';
 import {
+  AIM_ASSIST_MAX_RAD,
   AIM_SMOOTHING_RATE,
   ARENA_CEILING_Y_M,
   ARENA_FLOOR_Y_M,
@@ -32,6 +33,9 @@ import {
   CRIT_IMPACT_SPEED_MPS,
   CRIT_LIFESTEAL_MIN_HEAL_BY_STACK,
   CRIT_WAR_HAMMER_SPEED_MPS,
+  CROWD_SHOVE_IMPULSE,
+  CROWD_SHOVE_MAX_TARGETS,
+  CROWD_SHOVE_RADIUS_M,
   DEFAULT_DUMMY_COUNT,
   DRAGON_DIVE_DURATION_SEC,
   DRAGON_DIVE_SAFE_GUARD_SEC,
@@ -90,8 +94,13 @@ import {
   PLAYER_MAX_HP,
   PLAYER_MOVE_IMPULSE,
   PLAYER_MOVE_SPEED_MPS,
+  PLAYER_CROWD_BREAK_IMPULSE,
   PLAYER_SPAWN_X_M,
   PLAYER_SPAWN_Y_M,
+  PLAYER2_COOP_SPAWN_X_M,
+  PLAYER2_SPAWN_Y_M,
+  PLAYER2_VERSUS_SPAWN_X_M,
+  PVP_HIT_INVULN_SEC,
   REVIVE_INVULN_DURATION_SEC,
   REVIVE_SHOCKWAVE_DAMAGE,
   REVIVE_SHOCKWAVE_IMPULSE,
@@ -106,6 +115,9 @@ import {
   SLASH_PROJECTILE_SPEED_MPS,
   SPIKE_PIT_DEF,
   STRESS_DUMMY_SPAWNS,
+  SWING_CONTACT_MIN_DAMAGE_MULT,
+  SWING_CONTACT_KNOCKBACK_MULT,
+  SWING_CONTACT_WINDOW_SEC,
   WEAPON_HEIGHT_M,
   WEAPON_KNOCKBACK_IMPULSE,
   WEAPON_MASS_KG,
@@ -286,14 +298,21 @@ export interface PhysicsWorldOptions {
   dummyCount?: number;
   continuousCollision?: boolean;
   rng?: () => number;
+  /** Week 6: spawn a local second player ('coop' survival or 'versus' duel). */
+  localMultiplayer?: LocalMultiplayerMode;
 }
+
+export type LocalMultiplayerMode = 'coop' | 'versus';
 
 interface PendingImpact {
   weaponBody: planck.Body | null;
   targetBody: planck.Body | null;
   targetFighterId: number;
+  attackerFighterId: number;
   worldX: number;
   worldY: number;
+  /** true when queued by the swing overlap sweep rather than begin-contact. */
+  isSweep: boolean;
 }
 
 interface PendingBarrelHit {
@@ -427,6 +446,19 @@ function normalizeAngle(angleRad: number): number {
   return Math.atan2(Math.sin(angleRad), Math.cos(angleRad));
 }
 
+/**
+ * Week 6 mobile touch: if the drag aim is within `maxAssistRad` of the nearest
+ * enemy, snap onto it so touch swings stay usable without pixel-perfect aim.
+ */
+export function applyAimAssist(
+  aimAngleRad: number,
+  targetAngleRad: number,
+  maxAssistRad: number,
+): number {
+  const diff = normalizeAngle(targetAngleRad - aimAngleRad);
+  return Math.abs(diff) <= maxAssistRad ? targetAngleRad : aimAngleRad;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
@@ -434,9 +466,13 @@ function clamp(value: number, min: number, max: number): number {
 export class PhysicsWorld implements WaveWorldPort {
   readonly world: planck.World;
   readonly player: RagdollFighter;
+  readonly players: RagdollFighter[];
+  readonly player2: RagdollFighter | null;
+  readonly localMultiplayerMode: LocalMultiplayerMode | null;
   readonly maxActiveRagdolls = MAX_ACTIVE_RAGDOLLS;
   readonly isStressMode: boolean;
   readonly arenaMode: ArenaMode;
+  private readonly _pvpEnabled: boolean;
 
   private readonly _dummies: RagdollFighter[] = [];
   private readonly _fighters: RagdollFighter[] = [];
@@ -484,6 +520,7 @@ export class PhysicsWorld implements WaveWorldPort {
   private readonly _lightningVisitedIds: number[] = [0, 0, 0, 0];
 
   private readonly _input: InputState = createEmptyInputState();
+  private readonly _player2Input: InputState = createEmptyInputState();
   private readonly _scratchVecA = new planck.Vec2(0, 0);
   private readonly _scratchVecB = new planck.Vec2(0, 0);
   private readonly _scratchManifold = new planck.WorldManifold();
@@ -576,11 +613,16 @@ export class PhysicsWorld implements WaveWorldPort {
       }
 
       const slot = this._pendingImpacts[this._pendingImpactCount];
+      const weaponTag = weaponFixture.getUserData();
       slot.weaponBody = weaponBody;
       slot.targetBody = targetBody;
       slot.targetFighterId = targetFighterId;
+      slot.attackerFighterId = isFixtureTag(weaponTag)
+        ? weaponTag.fighterId
+        : this.player.fighterId;
       slot.worldX = worldX;
       slot.worldY = worldY;
+      slot.isSweep = false;
       this._pendingImpactCount += 1;
       return;
     }
@@ -638,7 +680,10 @@ export class PhysicsWorld implements WaveWorldPort {
 
       const slot = this._pendingBarrelHits[this._pendingBarrelHitCount];
       slot.barrelId = worldTag.hazardId ?? '';
-      slot.triggeredByPlayer = otherTag.fighterId === this.player.fighterId;
+      slot.triggeredByPlayer =
+        otherTag.fighterId === this.player.fighterId ||
+        (this.player2 !== null &&
+          otherTag.fighterId === this.player2.fighterId);
       slot.impactSpeed = impactSpeed;
       this._pendingBarrelHitCount += 1;
       return;
@@ -670,6 +715,8 @@ export class PhysicsWorld implements WaveWorldPort {
 
   constructor(options: PhysicsWorldOptions = {}) {
     this.arenaMode = options.mode ?? 'sandbox';
+    this.localMultiplayerMode = options.localMultiplayer ?? null;
+    this._pvpEnabled = this.localMultiplayerMode === 'versus';
     this.isStressMode = options.continuousCollision === true;
     this._rng = options.rng ?? Math.random;
 
@@ -694,8 +741,10 @@ export class PhysicsWorld implements WaveWorldPort {
         weaponBody: null,
         targetBody: null,
         targetFighterId: 0,
+        attackerFighterId: 0,
         worldX: 0,
         worldY: 0,
+        isSweep: false,
       });
     }
 
@@ -878,9 +927,32 @@ export class PhysicsWorld implements WaveWorldPort {
       maxHp: PLAYER_MAX_HP,
     });
     this._fighters.push(this.player);
+    this.players = [this.player];
+
+    if (this.localMultiplayerMode !== null) {
+      const p2SpawnX =
+        this.localMultiplayerMode === 'versus'
+          ? PLAYER2_VERSUS_SPAWN_X_M
+          : PLAYER2_COOP_SPAWN_X_M;
+      const p2 = createRagdoll(this.world, {
+        fighterId: this.nextFighterId++,
+        isPlayer: true,
+        spawnX: p2SpawnX,
+        spawnY: PLAYER2_SPAWN_Y_M,
+        withWeapon: true,
+        maxHp: PLAYER_MAX_HP,
+      });
+      this.player2 = p2;
+      this.players.push(p2);
+      this._fighters.push(p2);
+    } else {
+      this.player2 = null;
+    }
 
     const defaultDummyCount =
-      this.arenaMode === 'combat' ? 0 : DEFAULT_DUMMY_COUNT;
+      this.arenaMode === 'combat' || this.localMultiplayerMode !== null
+        ? 0
+        : DEFAULT_DUMMY_COUNT;
     const rawDummyCount = options.dummyCount ?? defaultDummyCount;
     const finiteDummyCount = Number.isFinite(rawDummyCount)
       ? Math.trunc(rawDummyCount)
@@ -1043,7 +1115,46 @@ export class PhysicsWorld implements WaveWorldPort {
   }
 
   isPlayerDead(): boolean {
-    return this.player.dead || this.player.hp <= 0;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (!p.dead && p.hp > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  isAnyPlayerDead(): boolean {
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (p.dead || p.hp <= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private getNearestLivingPlayer(
+    fromX: number,
+    fromY: number,
+  ): RagdollFighter | null {
+    let best: RagdollFighter | null = null;
+    let bestSq = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (p.dead || p.hp <= 0) {
+        continue;
+      }
+      const pos = p.bodies.torso.getPosition();
+      const dx = pos.x - fromX;
+      const dy = pos.y - fromY;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < bestSq) {
+        bestSq = distSq;
+        best = p;
+      }
+    }
+    return best;
   }
 
   getPlayerPosition(out: PositionSnapshot): boolean {
@@ -1051,6 +1162,22 @@ export class PhysicsWorld implements WaveWorldPort {
       return false;
     }
     const pos = this.player.bodies.torso.getPosition();
+    out.x = pos.x;
+    out.y = pos.y;
+    return true;
+  }
+
+  /** Co-op: nearest living teammate to a supply drop (falls back to P1). */
+  getClosestPlayerPosition(
+    fromX: number,
+    fromY: number,
+    out: PositionSnapshot,
+  ): boolean {
+    const fighter = this.getNearestLivingPlayer(fromX, fromY) ?? this.player;
+    if (fighter.destroyed) {
+      return false;
+    }
+    const pos = fighter.bodies.torso.getPosition();
     out.x = pos.x;
     out.y = pos.y;
     return true;
@@ -1073,13 +1200,21 @@ export class PhysicsWorld implements WaveWorldPort {
   }
 
   healPlayerFraction(fraction: number): number {
-    if (this.player.dead || fraction <= 0) {
+    if (fraction <= 0) {
       return 0;
     }
-    const prev = this.player.hp;
-    const healAmount = Math.round(this.player.maxHp * fraction);
-    this.player.hp = Math.min(this.player.maxHp, prev + healAmount);
-    return this.player.hp - prev;
+    let healed = 0;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (p.dead) {
+        continue;
+      }
+      const prev = p.hp;
+      const healAmount = Math.round(p.maxHp * fraction);
+      p.hp = Math.min(p.maxHp, prev + healAmount);
+      healed += p.hp - prev;
+    }
+    return healed;
   }
 
   getPlayerHpFraction(): number {
@@ -1113,13 +1248,15 @@ export class PhysicsWorld implements WaveWorldPort {
       this.activeWeaponBaseHitCooldownSec * this._modifiers.cooldownMult;
 
     if (reconfigureBody) {
-      reconfigureFighterWeapon(
-        this.world,
-        this.player,
-        this.activeWeaponBaseReachM * scaleMult,
-        this.activeWeaponBaseWidthM * scaleMult,
-        this.activeWeaponBaseMassKg,
-      );
+      for (let i = 0; i < this.players.length; i++) {
+        reconfigureFighterWeapon(
+          this.world,
+          this.players[i],
+          this.activeWeaponBaseReachM * scaleMult,
+          this.activeWeaponBaseWidthM * scaleMult,
+          this.activeWeaponBaseMassKg,
+        );
+      }
     }
   }
 
@@ -1145,11 +1282,14 @@ export class PhysicsWorld implements WaveWorldPort {
       Math.round(PLAYER_MAX_HP * (1 + this._modifiers.maxHpBonusFraction)),
     );
     if (newMaxHp !== prevMaxHp) {
-      this.player.maxHp = newMaxHp;
-      if (newMaxHp > prevMaxHp && !this.player.dead) {
-        this.player.hp = Math.min(newMaxHp, this.player.hp + (newMaxHp - prevMaxHp));
-      } else if (this.player.hp > newMaxHp) {
-        this.player.hp = newMaxHp;
+      for (let i = 0; i < this.players.length; i++) {
+        const p = this.players[i];
+        p.maxHp = newMaxHp;
+        if (newMaxHp > prevMaxHp && !p.dead) {
+          p.hp = Math.min(newMaxHp, p.hp + (newMaxHp - prevMaxHp));
+        } else if (p.hp > newMaxHp) {
+          p.hp = newMaxHp;
+        }
       }
     }
 
@@ -1157,8 +1297,10 @@ export class PhysicsWorld implements WaveWorldPort {
       Math.abs(this._modifiers.weaponScaleMult - prevScaleMult) > 1e-5;
     this.syncWeaponStatsAndBody(scaleChanged);
 
-    if (this.player.grounded) {
-      this.player.airJumpsRemaining = this._modifiers.extraJumps;
+    for (let i = 0; i < this.players.length; i++) {
+      if (this.players[i].grounded) {
+        this.players[i].airJumpsRemaining = this._modifiers.extraJumps;
+      }
     }
   }
 
@@ -1177,9 +1319,12 @@ export class PhysicsWorld implements WaveWorldPort {
         Math.round(PLAYER_MAX_HP * (1 + modifiers.maxHpBonusFraction)),
       );
       const addedHp = Math.max(0, newMaxHp - prevMaxHp);
-      this.player.maxHp = newMaxHp;
-      if (!this.player.dead) {
-        this.player.hp = Math.min(newMaxHp, this.player.hp + addedHp);
+      for (let i = 0; i < this.players.length; i++) {
+        const p = this.players[i];
+        p.maxHp = newMaxHp;
+        if (!p.dead) {
+          p.hp = Math.min(newMaxHp, p.hp + addedHp);
+        }
       }
     }
 
@@ -1195,8 +1340,12 @@ export class PhysicsWorld implements WaveWorldPort {
       this._kineticShieldTimerSec = 0;
     }
 
-    if (cardId === 'extra_jump' && this.player.grounded) {
-      this.player.airJumpsRemaining = modifiers.extraJumps;
+    if (cardId === 'extra_jump') {
+      for (let i = 0; i < this.players.length; i++) {
+        if (this.players[i].grounded) {
+          this.players[i].airJumpsRemaining = modifiers.extraJumps;
+        }
+      }
     }
   }
 
@@ -1337,6 +1486,24 @@ export class PhysicsWorld implements WaveWorldPort {
     this._input.isTouchActive = input.isTouchActive;
     this._input.pointerWorldX = input.pointerWorldX;
     this._input.pointerWorldY = input.pointerWorldY;
+    this._input.autoAim = input.autoAim;
+  }
+
+  /** Week 6: independent input buffer for the local second player. */
+  applySecondPlayerInput(input: Readonly<InputState>): void {
+    this._player2Input.moveX = input.moveX;
+    this._player2Input.jumpPressed = input.jumpPressed;
+    this._player2Input.aimAngleRad = input.aimAngleRad;
+    this._player2Input.aimActive = input.aimActive;
+    this._player2Input.swingTriggered = input.swingTriggered;
+    this._player2Input.isTouchActive = input.isTouchActive;
+    this._player2Input.pointerWorldX = input.pointerWorldX;
+    this._player2Input.pointerWorldY = input.pointerWorldY;
+    this._player2Input.autoAim = input.autoAim;
+  }
+
+  private inputForFighter(fighter: RagdollFighter): InputState {
+    return fighter === this.player ? this._input : this._player2Input;
   }
 
   step(
@@ -1399,6 +1566,12 @@ export class PhysicsWorld implements WaveWorldPort {
         fighter.swingBoostTimerSec = Math.max(
           0,
           fighter.swingBoostTimerSec - dtSec,
+        );
+      }
+      if (fighter.swingContactTimerSec > 0) {
+        fighter.swingContactTimerSec = Math.max(
+          0,
+          fighter.swingContactTimerSec - dtSec,
         );
       }
       if (fighter.stunTimerSec > 0) {
@@ -1484,7 +1657,7 @@ export class PhysicsWorld implements WaveWorldPort {
       this.updateGrounded(fighter);
 
       if (fighter.isPlayer) {
-        this.updatePlayerControls(fighter, dtSec);
+        this.updatePlayerControls(fighter, dtSec, this.inputForFighter(fighter));
       } else if (this.arenaMode === 'combat' && fighter.archetype !== null) {
         this.updateEnemyAI(fighter, dtSec);
       } else if (this.isStressMode) {
@@ -1498,12 +1671,17 @@ export class PhysicsWorld implements WaveWorldPort {
       this.spawnSplitStrikeSlashes();
     }
 
-    // Consume one-shot input flags after applying to player
+    // Consume one-shot input flags after applying to players
     this._input.jumpPressed = false;
     this._input.swingTriggered = false;
+    if (this.player2 !== null) {
+      this._player2Input.jumpPressed = false;
+      this._player2Input.swingTriggered = false;
+    }
 
     this.world.step(dtSec, velocityIterations, positionIterations);
 
+    this.queueOverlapImpacts();
     this.resolvePendingImpacts();
     this.updateProjectiles(dtSec);
     this.resolvePendingHazards();
@@ -1608,7 +1786,11 @@ export class PhysicsWorld implements WaveWorldPort {
     }
   }
 
-  private updatePlayerControls(fighter: RagdollFighter, dtSec: number): void {
+  private updatePlayerControls(
+    fighter: RagdollFighter,
+    dtSec: number,
+    input: Readonly<InputState>,
+  ): void {
     if (fighter.stunTimerSec > 0) {
       fighter.walkPhase = 0;
       this.updateBalance(fighter, 0);
@@ -1617,7 +1799,7 @@ export class PhysicsWorld implements WaveWorldPort {
       return;
     }
 
-    const moveX = clamp(this._input.moveX, -1, 1);
+    const moveX = clamp(input.moveX, -1, 1);
 
     if (Math.abs(moveX) > 0.01) {
       fighter.cheatStiffnessTimerSec = CHEAT_STIFFNESS_DURATION_SEC;
@@ -1638,11 +1820,13 @@ export class PhysicsWorld implements WaveWorldPort {
         torso.getWorldCenter(),
         true,
       );
+
+      this.shoveNearbyEnemies(fighter, moveX);
     } else {
       fighter.walkPhase = 0;
     }
 
-    if (this._input.jumpPressed && fighter.jumpCooldownSec <= 0) {
+    if (input.jumpPressed && fighter.jumpCooldownSec <= 0) {
       if (fighter.grounded) {
         const torso = fighter.bodies.torso;
         torso.applyLinearImpulse(
@@ -1681,7 +1865,64 @@ export class PhysicsWorld implements WaveWorldPort {
     }
 
     this.updateBalance(fighter, moveX);
-    this.updateWeaponAim(fighter, dtSec);
+    this.updateWeaponAim(fighter, dtSec, input);
+  }
+
+  /**
+   * Walk-through body-check: when a player pushes into a mob, nudge the
+   * enemies out of the way instead of letting them wall the player in. The
+   * impulses are per fixed step, so they stay small and mass-scaled.
+   */
+  private shoveNearbyEnemies(fighter: RagdollFighter, moveX: number): void {
+    if (this.arenaMode !== 'combat') {
+      return;
+    }
+    const torso = fighter.bodies.torso;
+    const pos = torso.getPosition();
+    const dir = moveX >= 0 ? 1 : -1;
+    let shoved = 0;
+
+    for (
+      let i = 0;
+      i < this._dummies.length && shoved < CROWD_SHOVE_MAX_TARGETS;
+      i++
+    ) {
+      const enemy = this._dummies[i];
+      if (enemy.dead) {
+        continue;
+      }
+      const enemyTorso = enemy.bodies.torso;
+      const enemyPos = enemyTorso.getPosition();
+      const dx = enemyPos.x - pos.x;
+      const dy = enemyPos.y - pos.y;
+      if (dy < -1.5 || dy > 1.8) {
+        continue;
+      }
+      if (Math.abs(dx) > CROWD_SHOVE_RADIUS_M) {
+        continue;
+      }
+      // Only clear the enemies ahead/overlapping, never pull trailing ones.
+      if (dx * dir < -CROWD_SHOVE_RADIUS_M * 0.45) {
+        continue;
+      }
+      const falloff = 1 - Math.min(1, Math.abs(dx) / CROWD_SHOVE_RADIUS_M);
+      const push =
+        CROWD_SHOVE_IMPULSE * (0.45 + 0.55 * falloff) * enemy.massScale;
+      enemyTorso.applyLinearImpulse(
+        this._scratchVecB.set(dir * push, push * 0.25),
+        enemyTorso.getWorldCenter(),
+        true,
+      );
+      shoved += 1;
+    }
+
+    if (shoved > 0) {
+      torso.applyLinearImpulse(
+        this._scratchVecA.set(dir * PLAYER_CROWD_BREAK_IMPULSE * shoved, 0),
+        torso.getWorldCenter(),
+        true,
+      );
+    }
   }
 
   private updateEnemyAI(fighter: RagdollFighter, dtSec: number): void {
@@ -1689,8 +1930,13 @@ export class PhysicsWorld implements WaveWorldPort {
       this.updateBalance(fighter, 0);
       return;
     }
-    if (this.player.dead) {
-      if (ENEMY_ARCHETYPES[fighter.archetype].isFlying) {
+
+    const cfg = ENEMY_ARCHETYPES[fighter.archetype];
+    const torso = fighter.bodies.torso;
+    const pos = torso.getPosition();
+    const targetPlayer = this.getNearestLivingPlayer(pos.x, pos.y);
+    if (targetPlayer === null) {
+      if (cfg.isFlying) {
         const antiGrav = -GRAVITY_Y;
         for (let i = 0; i < RAGDOLL_PART_NAMES.length; i++) {
           const body = fighter.bodies[RAGDOLL_PART_NAMES[i]];
@@ -1704,11 +1950,8 @@ export class PhysicsWorld implements WaveWorldPort {
       return;
     }
 
-    const cfg = ENEMY_ARCHETYPES[fighter.archetype];
-    const torso = fighter.bodies.torso;
-    const pos = torso.getPosition();
     const vel = torso.getLinearVelocity();
-    const playerPos = this.player.bodies.torso.getPosition();
+    const playerPos = targetPlayer.bodies.torso.getPosition();
     const dx = playerPos.x - pos.x;
     const dy = playerPos.y - pos.y;
     const dist2D = Math.hypot(dx, dy);
@@ -1863,17 +2106,17 @@ export class PhysicsWorld implements WaveWorldPort {
                 DRAGON_ROAR_STUN_SEC,
                 fighter.fighterId,
               );
-              if (dist2D <= DRAGON_ROAR_RADIUS_M && !this.player.dead) {
+              if (dist2D <= DRAGON_ROAR_RADIUS_M && !targetPlayer.dead) {
                 if (this._kineticShieldReady) {
                   this.triggerKineticShieldBlock(0);
                 } else {
-                  this.player.stunTimerSec = DRAGON_ROAR_STUN_SEC;
-                  this.player.bodies.torso.applyLinearImpulse(
+                  targetPlayer.stunTimerSec = DRAGON_ROAR_STUN_SEC;
+                  targetPlayer.bodies.torso.applyLinearImpulse(
                     this._scratchVecB.set(
                       dirX * DRAGON_ROAR_KNOCKBACK_IMPULSE,
                       3.0,
                     ),
-                    this.player.bodies.torso.getWorldCenter(),
+                    targetPlayer.bodies.torso.getWorldCenter(),
                     true,
                   );
                   this.pushSpecialEvent(
@@ -1882,7 +2125,7 @@ export class PhysicsWorld implements WaveWorldPort {
                     playerPos.y,
                     0.8,
                     DRAGON_ROAR_STUN_SEC,
-                    this.player.fighterId,
+                    targetPlayer.fighterId,
                   );
                 }
               }
@@ -1964,7 +2207,8 @@ export class PhysicsWorld implements WaveWorldPort {
           if (fighter.bossActionTimerSec <= 0) {
             if (fighter.bossActionKind === 'slam') {
               if (dist2D <= GOLEM_SLAM_RADIUS_M) {
-                this.damagePlayer(
+                this.damagePlayerFighter(
+                  targetPlayer,
                   GOLEM_SLAM_DAMAGE,
                   dirX * GOLEM_SLAM_KNOCKBACK_X,
                   GOLEM_SLAM_KNOCKBACK_Y,
@@ -2062,7 +2306,8 @@ export class PhysicsWorld implements WaveWorldPort {
             pos.x >= ARENA_RIGHT_WALL_X_M - 1.2 * fighter.scale;
 
           if (dist2D <= GOLEM_CHARGE_HIT_RANGE_M) {
-            this.damagePlayer(
+            this.damagePlayerFighter(
+              targetPlayer,
               GOLEM_CHARGE_DAMAGE,
               fighter.bossChargeDir * GOLEM_CHARGE_KNOCKBACK_X,
               GOLEM_CHARGE_KNOCKBACK_Y,
@@ -2216,14 +2461,14 @@ export class PhysicsWorld implements WaveWorldPort {
       fighter.attackCooldownSec = isRogueliteBoss
         ? cfg.attackCooldownSec * 2.5
         : cfg.attackCooldownSec;
-      if (this.player.invulnTimerSec <= 0) {
+      if (targetPlayer.invulnTimerSec <= 0) {
         const meleeDmg = isRogueliteBoss
           ? Math.max(1, Math.round(cfg.baseDamage * 0.5))
           : cfg.baseDamage;
         const meleeKb = isRogueliteBoss
           ? cfg.attackKnockbackImpulse * 0.65
           : cfg.attackKnockbackImpulse;
-        this.damagePlayer(meleeDmg, dirX * meleeKb, 3.5);
+        this.damagePlayerFighter(targetPlayer, meleeDmg, dirX * meleeKb, 3.5);
       }
     }
   }
@@ -2350,7 +2595,11 @@ export class PhysicsWorld implements WaveWorldPort {
     }
   }
 
-  private updateWeaponAim(fighter: RagdollFighter, dtSec: number): void {
+  private updateWeaponAim(
+    fighter: RagdollFighter,
+    dtSec: number,
+    input: Readonly<InputState>,
+  ): void {
     const torso = fighter.bodies.torso;
     const torsoPos = torso.getPosition();
     const torsoAngle = torso.getAngle();
@@ -2363,11 +2612,34 @@ export class PhysicsWorld implements WaveWorldPort {
       torsoPos.y +
       (RIGHT_SHOULDER_TORSO_LOCAL_X * sin + RIGHT_SHOULDER_TORSO_LOCAL_Y * cos);
 
-    let aimAngleRad = this._input.aimAngleRad;
-    if (!this._input.isTouchActive) {
+    let aimAngleRad = input.aimAngleRad;
+    if (input.autoAim) {
+      const target = this.findNearestAimTarget(fighter);
+      if (target !== null) {
+        const targetPos = target.bodies.torso.getPosition();
+        aimAngleRad = Math.atan2(
+          targetPos.y - shoulderWorldY,
+          targetPos.x - shoulderWorldX,
+        );
+      }
+    } else if (input.isTouchActive) {
+      const target = this.findNearestAimTarget(fighter);
+      if (target !== null) {
+        const targetPos = target.bodies.torso.getPosition();
+        const targetAngle = Math.atan2(
+          targetPos.y - shoulderWorldY,
+          targetPos.x - shoulderWorldX,
+        );
+        aimAngleRad = applyAimAssist(
+          aimAngleRad,
+          targetAngle,
+          AIM_ASSIST_MAX_RAD,
+        );
+      }
+    } else {
       aimAngleRad = Math.atan2(
-        this._input.pointerWorldY - shoulderWorldY,
-        this._input.pointerWorldX - shoulderWorldX,
+        input.pointerWorldY - shoulderWorldY,
+        input.pointerWorldX - shoulderWorldX,
       );
     }
 
@@ -2390,10 +2662,10 @@ export class PhysicsWorld implements WaveWorldPort {
     const relAngVel =
       fighter.bodies.rightArm.getAngularVelocity() - torso.getAngularVelocity();
 
-    if (this._input.swingTriggered) {
+    if (input.swingTriggered) {
       if (!fighter.dead) {
         this._stepOutput.swingTriggeredThisStep = true;
-        if (this._modifiers.splitStrikeCount > 0) {
+        if (this._modifiers.splitStrikeCount > 0 && fighter === this.player) {
           this._pendingSlashSwing = true;
           this._pendingSlashAimAngleRad = aimAngleRad;
           this._pendingSlashOriginX = shoulderWorldX;
@@ -2409,6 +2681,7 @@ export class PhysicsWorld implements WaveWorldPort {
             ? 1
             : -1;
       fighter.swingBoostTimerSec = 0.09 * this._modifiers.cooldownMult;
+      fighter.swingContactTimerSec = SWING_CONTACT_WINDOW_SEC;
       fighter.bodies.rightArm.applyAngularImpulse(
         fighter.swingDir * ARM_MASS_KG * 4.5,
         true,
@@ -2416,8 +2689,8 @@ export class PhysicsWorld implements WaveWorldPort {
     }
 
     const isBoosted =
-      this._input.aimActive ||
-      this._input.swingTriggered ||
+      input.aimActive ||
+      input.swingTriggered ||
       fighter.swingBoostTimerSec > 0;
 
     const kp = WEAPON_PD_KP * this.activeWeaponSwingSpeedMult;
@@ -2456,6 +2729,46 @@ export class PhysicsWorld implements WaveWorldPort {
       }
     }
     return null;
+  }
+
+  private findNearestAimTarget(fighter: RagdollFighter): RagdollFighter | null {
+    const pos = fighter.bodies.torso.getPosition();
+    let best: RagdollFighter | null = null;
+    let bestDistSq = Number.POSITIVE_INFINITY;
+
+    if (this._pvpEnabled) {
+      for (let i = 0; i < this.players.length; i++) {
+        const candidate = this.players[i];
+        if (candidate === fighter || candidate.dead) {
+          continue;
+        }
+        const cPos = candidate.bodies.torso.getPosition();
+        const dx = cPos.x - pos.x;
+        const dy = cPos.y - pos.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          best = candidate;
+        }
+      }
+      return best;
+    }
+
+    for (let i = 0; i < this._dummies.length; i++) {
+      const candidate = this._dummies[i];
+      if (candidate.dead) {
+        continue;
+      }
+      const cPos = candidate.bodies.torso.getPosition();
+      const dx = cPos.x - pos.x;
+      const dy = cPos.y - pos.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        best = candidate;
+      }
+    }
+    return best;
   }
 
   private computeWeaponDamage(relSpeed: number): number {
@@ -2840,18 +3153,26 @@ export class PhysicsWorld implements WaveWorldPort {
               break;
             }
           }
-        } else if (!this.player.dead) {
-          const pPos = this.player.bodies.torso.getPosition();
-          const hitR = p.radiusM + 0.65 * this.player.scale;
-          const dx = pPos.x - p.x;
-          const dy = pPos.y - p.y;
-          if (dx * dx + dy * dy <= hitR * hitR) {
-            this.damagePlayer(
-              p.damage,
-              dirX * p.impulse,
-              Math.max(3.5, dirY * p.impulse * 0.5),
-            );
-            shouldRecycle = true;
+        } else {
+          for (let pIdx = 0; pIdx < this.players.length; pIdx++) {
+            const targetPlayer = this.players[pIdx];
+            if (targetPlayer.dead) {
+              continue;
+            }
+            const pPos = targetPlayer.bodies.torso.getPosition();
+            const hitR = p.radiusM + 0.65 * targetPlayer.scale;
+            const dx = pPos.x - p.x;
+            const dy = pPos.y - p.y;
+            if (dx * dx + dy * dy <= hitR * hitR) {
+              this.damagePlayerFighter(
+                targetPlayer,
+                p.damage,
+                dirX * p.impulse,
+                Math.max(3.5, dirY * p.impulse * 0.5),
+              );
+              shouldRecycle = true;
+              break;
+            }
           }
         }
       }
@@ -2915,8 +3236,7 @@ export class PhysicsWorld implements WaveWorldPort {
     );
   }
 
-  private liftPlayerAboveSpikePit(): void {
-    const f = this.player;
+  private liftPlayerAboveSpikePit(f: RagdollFighter): void {
     const s = f.scale;
     const sx = clamp(
       f.bodies.torso.getPosition().x,
@@ -2945,7 +3265,10 @@ export class PhysicsWorld implements WaveWorldPort {
     body.setAwake(true);
   }
 
-  private tryTriggerPlayerRevive(fromSpikePit: boolean): boolean {
+  private tryTriggerPlayerRevive(
+    fighter: RagdollFighter,
+    fromSpikePit: boolean,
+  ): boolean {
     if (
       this._modifiers.reviveStacks <= 0 ||
       this._reviveUsedThisRun ||
@@ -2956,18 +3279,18 @@ export class PhysicsWorld implements WaveWorldPort {
     this._reviveUsedThisRun = true;
     const restoredHp = Math.max(
       1,
-      Math.round(this.player.maxHp * this._modifiers.reviveHpFraction),
+      Math.round(fighter.maxHp * this._modifiers.reviveHpFraction),
     );
-    this.player.hp = restoredHp;
-    this.player.dead = false;
-    this.player.invulnTimerSec = REVIVE_INVULN_DURATION_SEC;
-    this.player.stunTimerSec = 0;
+    fighter.hp = restoredHp;
+    fighter.dead = false;
+    fighter.invulnTimerSec = REVIVE_INVULN_DURATION_SEC;
+    fighter.stunTimerSec = 0;
 
     if (fromSpikePit) {
-      this.liftPlayerAboveSpikePit();
+      this.liftPlayerAboveSpikePit(fighter);
     }
 
-    const pPos = this.player.bodies.torso.getPosition();
+    const pPos = fighter.bodies.torso.getPosition();
     this.triggerShockwave(
       pPos.x,
       pPos.y,
@@ -2981,13 +3304,37 @@ export class PhysicsWorld implements WaveWorldPort {
       pPos.y,
       REVIVE_SHOCKWAVE_RADIUS_M,
       restoredHp,
-      this.player.fighterId,
+      fighter.fighterId,
     );
     return true;
   }
 
   damagePlayer(amount: number, impulseX: number, impulseY: number): boolean {
-    if (this.player.dead || this.player.invulnTimerSec > 0 || amount <= 0) {
+    return this.damagePlayerFighter(this.player, amount, impulseX, impulseY);
+  }
+
+  /** Week 6: server-agnostic PvP damage entry points (also used by tests). */
+  damagePlayerById(
+    fighterId: number,
+    amount: number,
+    impulseX: number,
+    impulseY: number,
+  ): boolean {
+    const fighter = this.findFighterById(fighterId);
+    if (fighter === null || !fighter.isPlayer) {
+      return false;
+    }
+    return this.damagePlayerFighter(fighter, amount, impulseX, impulseY);
+  }
+
+  private damagePlayerFighter(
+    fighter: RagdollFighter,
+    amount: number,
+    impulseX: number,
+    impulseY: number,
+    invulnSec = PLAYER_INVULN_DURATION_SEC,
+  ): boolean {
+    if (fighter.dead || fighter.invulnTimerSec > 0 || amount <= 0) {
       return false;
     }
     if (this._kineticShieldReady) {
@@ -2999,13 +3346,13 @@ export class PhysicsWorld implements WaveWorldPort {
     const effectiveAmount =
       dr > 0 ? Math.max(1, Math.round(amount * (1 - dr))) : amount;
 
-    const prevHp = this.player.hp;
+    const prevHp = fighter.hp;
     const minHp = this._stressImmortal ? 1 : 0;
-    this.player.hp = Math.max(minHp, prevHp - effectiveAmount);
-    const appliedDamage = Math.max(0, prevHp - this.player.hp);
-    this.player.invulnTimerSec = PLAYER_INVULN_DURATION_SEC;
+    fighter.hp = Math.max(minHp, prevHp - effectiveAmount);
+    const appliedDamage = Math.max(0, prevHp - fighter.hp);
+    fighter.invulnTimerSec = invulnSec;
 
-    const torso = this.player.bodies.torso;
+    const torso = fighter.bodies.torso;
     torso.applyLinearImpulse(
       this._scratchVecB.set(impulseX, impulseY),
       torso.getWorldCenter(),
@@ -3020,14 +3367,14 @@ export class PhysicsWorld implements WaveWorldPort {
         appliedDamage,
         false,
         true,
-        this.player.fighterId,
+        fighter.fighterId,
       );
     }
 
-    if (!this._stressImmortal && this.player.hp <= 0) {
-      if (!this.tryTriggerPlayerRevive(false)) {
-        this.player.dead = true;
-        this.disableFighterMotors(this.player);
+    if (!this._stressImmortal && fighter.hp <= 0) {
+      if (!this.tryTriggerPlayerRevive(fighter, false)) {
+        fighter.dead = true;
+        this.disableFighterMotors(fighter);
       }
     }
     return true;
@@ -3055,9 +3402,120 @@ export class PhysicsWorld implements WaveWorldPort {
     this._stepOutput.hazardEventCount = idx + 1;
   }
 
-  private resolvePendingImpacts(): void {
-    const attackerTorsoPos = this.player.bodies.torso.getPosition();
+  /**
+   * A weapon that is already touching a fighter never fires a fresh
+   * begin-contact event, so a swing that starts inside a crowd used to deal no
+   * damage at all. While the swing window is open, re-sample the touching
+   * contacts and queue them as chip impacts so the hit still lands.
+   */
+  private queueOverlapImpacts(): void {
+    if (this.arenaMode !== 'combat') {
+      return;
+    }
+    for (let p = 0; p < this.players.length; p++) {
+      const attacker = this.players[p];
+      if (attacker.dead || attacker.weaponBody === null) {
+        continue;
+      }
+      if (attacker.swingContactTimerSec <= 0) {
+        continue;
+      }
 
+      const weaponBody = attacker.weaponBody;
+      for (let ce = weaponBody.getContactList(); ce !== null; ce = ce.next) {
+        if (this._pendingImpactCount >= MAX_IMPACT_EVENTS_PER_STEP) {
+          return;
+        }
+        const contact = ce.contact;
+        if (!contact.isTouching()) {
+          continue;
+        }
+
+        const fixtureA = contact.getFixtureA();
+        const fixtureB = contact.getFixtureB();
+        const tagA = fixtureA.getUserData();
+        const tagB = fixtureB.getUserData();
+        if (!isFixtureTag(tagA) || !isFixtureTag(tagB)) {
+          continue;
+        }
+
+        let targetTag: FixtureTag | null = null;
+        let targetIsA = false;
+        if (tagA.kind === 'fighter') {
+          targetTag = tagA;
+          targetIsA = true;
+        } else if (tagB.kind === 'fighter') {
+          targetTag = tagB;
+          targetIsA = false;
+        }
+        if (targetTag === null || targetTag.fighterId === attacker.fighterId) {
+          continue;
+        }
+
+        const targetFighter = this.findFighterById(targetTag.fighterId);
+        if (
+          targetFighter === null ||
+          targetFighter.dead ||
+          targetFighter.hitCooldownSec > 0
+        ) {
+          continue;
+        }
+        if (targetFighter.isPlayer && !this._pvpEnabled) {
+          continue;
+        }
+
+        let queuedIdx = -1;
+        for (let i = 0; i < this._pendingImpactCount; i++) {
+          if (
+            this._pendingImpacts[i].targetFighterId === targetFighter.fighterId
+          ) {
+            queuedIdx = i;
+            break;
+          }
+        }
+        if (queuedIdx >= 0) {
+          // A begin-contact impact can be queued for the same target during the
+          // same step. If the blade is already resting on the target, that
+          // impact is below the minimum speed and gets dropped; promote it to a
+          // sweep hit so a duelist parked against the other one still lands.
+          // Only PvP needs this: in co-op the sweep below already covers
+          // enemies that the blade is resting on.
+          if (targetFighter.isPlayer && this._pvpEnabled) {
+            this._pendingImpacts[queuedIdx].isSweep = true;
+          }
+          continue;
+        }
+
+        let worldX = 0;
+        let worldY = 0;
+        if (contact.getManifold().pointCount > 0) {
+          contact.getWorldManifold(this._scratchManifold);
+          const pt = this._scratchManifold.points[0];
+          if (pt !== undefined) {
+            worldX = pt.x;
+            worldY = pt.y;
+          }
+        }
+        if (worldX === 0 && worldY === 0) {
+          const targetCenter = targetFighter.bodies.torso.getWorldCenter();
+          worldX = targetCenter.x;
+          worldY = targetCenter.y;
+        }
+
+        const slot = this._pendingImpacts[this._pendingImpactCount];
+        slot.weaponBody = weaponBody;
+        slot.targetBody = targetIsA ? fixtureA.getBody() : fixtureB.getBody();
+        slot.targetFighterId = targetFighter.fighterId;
+        slot.attackerFighterId = attacker.fighterId;
+        slot.worldX = worldX;
+        slot.worldY = worldY;
+        slot.isSweep = true;
+        this._pendingImpactCount += 1;
+      }
+    }
+  }
+
+  private resolvePendingImpacts(): void {
     for (let i = 0; i < this._pendingImpactCount; i++) {
       const pending = this._pendingImpacts[i];
       const weaponBody = pending.weaponBody;
@@ -3065,6 +3523,10 @@ export class PhysicsWorld implements WaveWorldPort {
       if (weaponBody === null || targetBody === null) {
         continue;
       }
+
+      const attackerFighter =
+        this.findFighterById(pending.attackerFighterId) ?? this.player;
+      const attackerTorsoPos = attackerFighter.bodies.torso.getPosition();
 
       const targetFighter = this.findFighterById(pending.targetFighterId);
       if (
@@ -3088,7 +3550,9 @@ export class PhysicsWorld implements WaveWorldPort {
       const relVy = weaponPointVy - targetVel.y;
       const relSpeed = Math.hypot(relVx, relVy);
 
-      if (relSpeed < MIN_WEAPON_IMPACT_SPEED) {
+      // A sweep hit starts from an already-touching overlap, so it may connect
+      // below the normal impact speed. It still deals chip damage.
+      if (relSpeed < MIN_WEAPON_IMPACT_SPEED && !pending.isSweep) {
         continue;
       }
 
@@ -3124,24 +3588,49 @@ export class PhysicsWorld implements WaveWorldPort {
         this.nextRand() < this._modifiers.bonusCritChance;
       const isCrit = speedCrit || bonusCrit;
       let damage = 0;
+      const isChipSweep =
+        pending.isSweep && relSpeed < MIN_WEAPON_IMPACT_SPEED;
       if (this.arenaMode === 'combat') {
-        const baseScaled = this.computeWeaponDamage(relSpeed);
-        damage = isCrit
-          ? Math.max(1, Math.round(baseScaled * CRIT_DAMAGE_MULTIPLIER))
-          : baseScaled;
+        if (isChipSweep) {
+          damage = Math.max(
+            1,
+            Math.round(this.activeWeaponDamage * SWING_CONTACT_MIN_DAMAGE_MULT),
+          );
+        } else {
+          const baseScaled = this.computeWeaponDamage(relSpeed);
+          damage = isCrit
+            ? Math.max(1, Math.round(baseScaled * CRIT_DAMAGE_MULTIPLIER))
+            : baseScaled;
+        }
       }
+      const knockbackMag =
+        isChipSweep && targetFighter.isPlayer
+          ? impulseMag * SWING_CONTACT_KNOCKBACK_MULT
+          : impulseMag;
 
       const wasDead = targetFighter.dead;
-      this.applyDamageToEnemy(
-        targetFighter,
-        damage,
-        dirX * impulseMag,
-        dirY * impulseMag,
-        pending.worldX,
-        pending.worldY,
-        targetBody,
-        isCrit,
-      );
+      if (targetFighter.isPlayer) {
+        if (this._pvpEnabled) {
+          this.damagePlayerFighter(
+            targetFighter,
+            damage,
+            dirX * knockbackMag,
+            dirY * knockbackMag,
+            PVP_HIT_INVULN_SEC,
+          );
+        }
+      } else {
+        this.applyDamageToEnemy(
+          targetFighter,
+          damage,
+          dirX * knockbackMag,
+          dirY * knockbackMag,
+          pending.worldX,
+          pending.worldY,
+          targetBody,
+          isCrit,
+        );
+      }
       const killedTarget = !wasDead && targetFighter.dead;
 
       if (
@@ -3149,7 +3638,7 @@ export class PhysicsWorld implements WaveWorldPort {
         isCrit &&
         !wasDead &&
         damage > 0 &&
-        !this.player.dead &&
+        !attackerFighter.dead &&
         this._modifiers.critLifestealRatio > 0
       ) {
         const lsStack = clamp(
@@ -3162,18 +3651,21 @@ export class PhysicsWorld implements WaveWorldPort {
           minHeal,
           Math.round(damage * this._modifiers.critLifestealRatio),
         );
-        const prevHp = this.player.hp;
-        this.player.hp = Math.min(this.player.maxHp, prevHp + rawHeal);
-        const actualHeal = this.player.hp - prevHp;
+        const prevHp = attackerFighter.hp;
+        attackerFighter.hp = Math.min(
+          attackerFighter.maxHp,
+          prevHp + rawHeal,
+        );
+        const actualHeal = attackerFighter.hp - prevHp;
         if (actualHeal > 0) {
-          const pPos = this.player.bodies.torso.getPosition();
+          const pPos = attackerFighter.bodies.torso.getPosition();
           this.pushSpecialEvent(
             'lifesteal_heal',
             pPos.x,
             pPos.y,
             0.5,
             actualHeal,
-            this.player.fighterId,
+            attackerFighter.fighterId,
           );
         }
       }
@@ -3343,9 +3835,13 @@ export class PhysicsWorld implements WaveWorldPort {
       );
     }
 
-    // Mild outward push on player without self-damage on player-triggered blasts
-    if (!this.player.dead) {
-      const pPos = this.player.bodies.torso.getPosition();
+    // Mild outward push on players without self-damage on player-triggered blasts
+    for (let pIdx = 0; pIdx < this.players.length; pIdx++) {
+      const pushedPlayer = this.players[pIdx];
+      if (pushedPlayer.dead) {
+        continue;
+      }
+      const pPos = pushedPlayer.bodies.torso.getPosition();
       const dx = pPos.x - barrel.x;
       const dy = pPos.y - barrel.y;
       const dist = Math.hypot(dx, dy);
@@ -3362,9 +3858,9 @@ export class PhysicsWorld implements WaveWorldPort {
         }
         const pushScale = triggeredByPlayer ? 0.35 : 0.4;
         const pushMag = BARREL_BLAST_IMPULSE * pushScale;
-        this.player.bodies.torso.applyLinearImpulse(
+        pushedPlayer.bodies.torso.applyLinearImpulse(
           this._scratchVecB.set(dirX * pushMag, dirY * pushMag),
-          this.player.bodies.torso.getWorldCenter(),
+          pushedPlayer.bodies.torso.getWorldCenter(),
           true,
         );
       }
@@ -3548,7 +4044,7 @@ export class PhysicsWorld implements WaveWorldPort {
         }
         return false;
       }
-      if (this.tryTriggerPlayerRevive(true)) {
+      if (this.tryTriggerPlayerRevive(fighter, true)) {
         return true;
       }
       fighter.hp = 0;
@@ -3620,18 +4116,20 @@ export class PhysicsWorld implements WaveWorldPort {
     }
 
     // 2. Spike pit kills from sensor contact events (only when torso isn't clearing overhead)
-    let skipPlayerSpikeFallback = false;
+    // Track the player that already fell this step so the fallback loop below does not
+    // double-kill (and skip) the second local player.
+    let skipPlayerSpikeFighterId = -1;
     for (let i = 0; i < this._pendingSpikeKillCount; i++) {
       const sk = this._pendingSpikeKills[i];
       const f = this.findFighterById(sk.fighterId);
       if (f !== null && !f.dead) {
-        if (f.isPlayer && skipPlayerSpikeFallback) {
+        if (f.isPlayer && f.fighterId === skipPlayerSpikeFighterId) {
           continue;
         }
         const torsoPos = f.bodies.torso.getPosition();
         if (torsoPos.y <= ARENA_FLOOR_Y_M + 1.35 * f.scale) {
           if (this.killFighterBySpikePit(f, torsoPos.x, torsoPos.y)) {
-            skipPlayerSpikeFallback = true;
+            skipPlayerSpikeFighterId = f.fighterId;
           }
         }
       }
@@ -3646,7 +4144,7 @@ export class PhysicsWorld implements WaveWorldPort {
       if (f.dead) {
         continue;
       }
-      if (f.isPlayer && skipPlayerSpikeFallback) {
+      if (f.isPlayer && f.fighterId === skipPlayerSpikeFighterId) {
         continue;
       }
       const torsoPos = f.bodies.torso.getPosition();
@@ -3859,15 +4357,47 @@ export class PhysicsWorld implements WaveWorldPort {
     }
     this._dummies.length = 0;
     this._fighters.length = 0;
-    this._fighters.push(this.player);
-    this.nextFighterId = 2;
+    for (let i = 0; i < this.players.length; i++) {
+      this._fighters.push(this.players[i]);
+    }
+    this.nextFighterId = this.players.length + 1;
     this.lastSpawnedFighter = null;
 
-    this.player.maxHp = PLAYER_MAX_HP;
-    this.player.hp = PLAYER_MAX_HP;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      p.maxHp = PLAYER_MAX_HP;
+      p.hp = PLAYER_MAX_HP;
+      this.resetFighterToSpawn(p);
+    }
     this.syncWeaponStatsAndBody(true);
-    this.resetFighterToSpawn(this.player);
     this.respawnBarrels();
+  }
+
+  /** Week 6 co-op: bring downed teammates back after a cleared wave. */
+  reviveDownedPlayers(hpFraction: number): void {
+    const fraction = clamp(hpFraction, 0.01, 1);
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (!p.dead) {
+        continue;
+      }
+      this.resetFighterToSpawn(p);
+      p.hp = Math.max(1, Math.round(p.maxHp * fraction));
+      p.invulnTimerSec = REVIVE_INVULN_DURATION_SEC;
+    }
+  }
+
+  /** Week 6 versus: reset both duelists onto their spawn marks. */
+  resetPlayersForDuel(): void {
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      this.resetFighterToSpawn(p);
+    }
+    this._projectilePool.releaseAll();
+    this._pendingImpactCount = 0;
+    this._pendingBarrelHitCount = 0;
+    this._pendingBounceCount = 0;
+    this._pendingSpikeKillCount = 0;
   }
 
   resetArena(): void {
@@ -3943,6 +4473,7 @@ export class PhysicsWorld implements WaveWorldPort {
     f.knockCount = 0;
     f.walkPhase = 0;
     f.swingBoostTimerSec = 0;
+    f.swingContactTimerSec = 0;
     f.swingDir = 1;
     f.smoothedAimAngleRad = 0;
     f.aimInitialized = false;

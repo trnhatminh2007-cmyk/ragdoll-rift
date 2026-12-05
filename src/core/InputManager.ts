@@ -11,6 +11,7 @@ export interface InputState {
   pointerWorldX: number;
   pointerWorldY: number;
   weaponSlotPressed: number; // 0 = none, 1 | 2 | 3
+  autoAim: boolean;
 }
 
 export function createEmptyInputState(): InputState {
@@ -25,6 +26,7 @@ export function createEmptyInputState(): InputState {
     pointerWorldX: ARENA_WIDTH_M * 0.5,
     pointerWorldY: ARENA_HEIGHT_M * 0.5,
     weaponSlotPressed: 0,
+    autoAim: false,
   };
 }
 
@@ -50,6 +52,22 @@ export class InputManager {
   private swingQueued = false;
   private resetQueued = false;
   private weaponSlotQueued = 0;
+
+  // Week 6: local P2 keyboard (Arrow keys + Enter). Arrows fall back to P1
+  // movement in solo mode so existing accessibility bindings keep working.
+  private twoPlayerEnabled = false;
+  private keyP2Left = false;
+  private keyP2Right = false;
+  private keyP2Up = false;
+  private p2JumpQueued = false;
+  private p2SwingQueued = false;
+  private enterDown = false;
+
+  // PvP is meant to be keyboard-only, so both duelists auto-aim by default.
+  // Tab optionally hands the mouse to P1 if they prefer manual aim. 0 means
+  // nobody has the mouse and P1 auto-aims too.
+  private mouseOwner: 0 | 1 = 1;
+  private autoAimBoth = false;
 
   private uiHitTest: ((clientX: number, clientY: number) => boolean) | null = null;
   private readonly ignoredPointerIds = new Set<number>();
@@ -86,21 +104,55 @@ export class InputManager {
         break;
       case 'ArrowUp':
         e.preventDefault();
-        if (!this.keyUp && !e.repeat) {
-          this.jumpQueued = true;
+        if (this.twoPlayerEnabled) {
+          if (!this.keyP2Up && !e.repeat) {
+            this.p2JumpQueued = true;
+          }
+          this.keyP2Up = true;
+        } else {
+          if (!this.keyUp && !e.repeat) {
+            this.jumpQueued = true;
+          }
+          this.keyUp = true;
         }
-        this.keyUp = true;
         break;
       case 'ArrowDown':
+        // Reserved for P2 in two-player mode; auto-aim needs no aim-down key.
         e.preventDefault();
         break;
       case 'ArrowLeft':
         e.preventDefault();
-        this.keyLeft = true;
+        if (this.twoPlayerEnabled) {
+          this.keyP2Left = true;
+        } else {
+          this.keyLeft = true;
+        }
         break;
       case 'ArrowRight':
         e.preventDefault();
-        this.keyRight = true;
+        if (this.twoPlayerEnabled) {
+          this.keyP2Right = true;
+        } else {
+          this.keyRight = true;
+        }
+        break;
+      case 'Enter':
+        if (this.twoPlayerEnabled) {
+          e.preventDefault();
+          if (!this.enterDown && !e.repeat) {
+            this.p2SwingQueued = true;
+          }
+          this.enterDown = true;
+        }
+        break;
+      case 'Tab':
+        if (this.twoPlayerEnabled) {
+          e.preventDefault();
+          if (!e.repeat) {
+            // 0 (both auto-aim) <-> 1 (P1 manual mouse aim).
+            this.mouseOwner = this.mouseOwner === 1 ? 0 : 1;
+          }
+        }
         break;
       case 'KeyA':
         this.keyA = true;
@@ -148,18 +200,33 @@ export class InputManager {
         break;
       case 'ArrowUp':
         e.preventDefault();
-        this.keyUp = false;
+        if (this.twoPlayerEnabled) {
+          this.keyP2Up = false;
+        } else {
+          this.keyUp = false;
+        }
         break;
       case 'ArrowDown':
         e.preventDefault();
         break;
       case 'ArrowLeft':
         e.preventDefault();
-        this.keyLeft = false;
+        if (this.twoPlayerEnabled) {
+          this.keyP2Left = false;
+        } else {
+          this.keyLeft = false;
+        }
         break;
       case 'ArrowRight':
         e.preventDefault();
-        this.keyRight = false;
+        if (this.twoPlayerEnabled) {
+          this.keyP2Right = false;
+        } else {
+          this.keyRight = false;
+        }
+        break;
+      case 'Enter':
+        this.enterDown = false;
         break;
       case 'KeyA':
         this.keyA = false;
@@ -296,6 +363,14 @@ export class InputManager {
     this.keyW = false;
     this.keyUp = false;
     this.keySpace = false;
+    this.keyP2Left = false;
+    this.keyP2Right = false;
+    this.keyP2Up = false;
+    this.enterDown = false;
+    this.jumpQueued = false;
+    this.swingQueued = false;
+    this.p2JumpQueued = false;
+    this.p2SwingQueued = false;
     this.mouseAimActive = false;
     this.leftPointerId = null;
     this.rightPointerId = null;
@@ -328,6 +403,53 @@ export class InputManager {
 
   setUiHitTest(fn: ((clientX: number, clientY: number) => boolean) | null): void {
     this.uiHitTest = fn;
+  }
+
+  /**
+   * Week 6: route Arrow keys to P2 while 2-player mode is active. In solo
+   * mode the arrows keep driving P1 (existing keyboard accessibility).
+   * `autoAimBoth` is used by PvP so neither duelist needs the mouse.
+   */
+  setTwoPlayerEnabled(enabled: boolean, autoAimBoth = false): void {
+    if (this.twoPlayerEnabled === enabled && this.autoAimBoth === autoAimBoth) {
+      return;
+    }
+    this.twoPlayerEnabled = enabled;
+    this.autoAimBoth = autoAimBoth;
+    this.mouseOwner = autoAimBoth ? 0 : 1;
+    this.keyLeft = false;
+    this.keyRight = false;
+    this.keyUp = false;
+    this.keyP2Left = false;
+    this.keyP2Right = false;
+    this.keyP2Up = false;
+    this.jumpQueued = false;
+    this.p2JumpQueued = false;
+    this.p2SwingQueued = false;
+    this.enterDown = false;
+  }
+
+  pollSecondPlayerInput(out: InputState): void {
+    const moveLeft = this.keyP2Left ? -1 : 0;
+    const moveRight = this.keyP2Right ? 1 : 0;
+    out.moveX = moveLeft + moveRight;
+
+    out.jumpPressed = this.p2JumpQueued;
+    this.p2JumpQueued = false;
+
+    out.resetPressed = false;
+
+    out.swingTriggered = this.p2SwingQueued;
+    this.p2SwingQueued = false;
+
+    // P2 is always keyboard + auto-aim; only P1 can borrow the mouse.
+    out.isTouchActive = false;
+    out.aimActive = false;
+    out.aimAngleRad = 0;
+    out.autoAim = true;
+    out.pointerWorldX = this.pointerWorldX;
+    out.pointerWorldY = this.pointerWorldY;
+    out.weaponSlotPressed = 0;
   }
 
   queueWeaponSlot(slot: 1 | 2 | 3): void {
@@ -385,13 +507,19 @@ export class InputManager {
     this.swingQueued = false;
 
     out.isTouchActive = this.isTouchActive;
-    out.aimActive = this.isTouchActive ? this.touchAimActive : this.mouseAimActive;
+    const p1OwnsMouse = this.mouseOwner === 1 || !this.twoPlayerEnabled;
+    out.aimActive = p1OwnsMouse
+      ? this.isTouchActive
+        ? this.touchAimActive
+        : this.mouseAimActive
+      : false;
     out.aimAngleRad = this.touchAimAngleRad;
     out.pointerWorldX = this.pointerWorldX;
     out.pointerWorldY = this.pointerWorldY;
 
     out.weaponSlotPressed = this.weaponSlotQueued;
     this.weaponSlotQueued = 0;
+    out.autoAim = !p1OwnsMouse;
   }
 
   destroy(): void {

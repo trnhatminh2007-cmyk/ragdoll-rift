@@ -386,11 +386,11 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('tracks Context.md §0 at WEEK 6 after Week 5 GO (not WEEK 7 yet)', () => {
+  it('tracks Context.md §0 at WEEK 7 after Week 6 GO (not WEEK 8 yet)', () => {
     const contextMd = rootConfigFiles['/Context.md'];
     expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 6\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 7\b/);
+    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 7\b/);
+    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 8\b/);
   });
 
   it('enforces Week 2 LOD cap (MAX_ACTIVE_RAGDOLLS === 10) and dual static platforms (ARENA_PLATFORMS.length === 2)', () => {

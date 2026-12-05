@@ -49,6 +49,11 @@ export interface WaveWorldPort {
   getLivingEnemyCount(): number;
   isPlayerDead(): boolean;
   getPlayerPosition(out: PositionSnapshot): boolean;
+  getClosestPlayerPosition?(
+    fromX: number,
+    fromY: number,
+    out: PositionSnapshot,
+  ): boolean;
   getActiveBossInfo(out: BossInfoSnapshot): boolean;
   healPlayerFraction(fraction: number): number;
   getPlayerHpFraction(): number;

@@ -5,6 +5,9 @@ export const MAX_FRAME_DELTA_MS = 100;
 export const VELOCITY_ITERATIONS = 8;
 export const POSITION_ITERATIONS = 3;
 
+// Week 6 mobile touch: drag-aim snaps onto the nearest enemy inside this cone.
+export const AIM_ASSIST_MAX_RAD = (12 * Math.PI) / 180;
+
 export const GRAVITY_Y = -10; // Y-up meters/s^2
 
 export const ARENA_WIDTH_M = 30;   // 1200 px (x in [0, 30])
@@ -39,6 +42,9 @@ export const STRESS_DUMMY_COUNT = MAX_ACTIVE_RAGDOLLS - 1;
 
 export const PLAYER_SPAWN_X_M = 6.0;
 export const PLAYER_SPAWN_Y_M = 2.6;
+export const PLAYER2_COOP_SPAWN_X_M = 9.0;
+export const PLAYER2_VERSUS_SPAWN_X_M = 24.0;
+export const PLAYER2_SPAWN_Y_M = 2.6;
 export const DUMMY_SPAWN_XS_M = [18.0, 22.0, 26.0] as const;
 export const DUMMY_SPAWN_Y_M = 2.6;
 
@@ -63,9 +69,17 @@ export const COLLISION_CATEGORY = {
 
 export const COLLISION_MASK = {
   WORLD: COLLISION_CATEGORY.PLAYER | COLLISION_CATEGORY.ENEMY | COLLISION_CATEGORY.WEAPON,
-  PLAYER: COLLISION_CATEGORY.WORLD | COLLISION_CATEGORY.ENEMY | COLLISION_CATEGORY.WEAPON,
+  PLAYER:
+    COLLISION_CATEGORY.WORLD |
+    COLLISION_CATEGORY.PLAYER |
+    COLLISION_CATEGORY.ENEMY |
+    COLLISION_CATEGORY.WEAPON,
   ENEMY: COLLISION_CATEGORY.WORLD | COLLISION_CATEGORY.PLAYER | COLLISION_CATEGORY.ENEMY | COLLISION_CATEGORY.WEAPON,
-  WEAPON: COLLISION_CATEGORY.WORLD | COLLISION_CATEGORY.ENEMY | COLLISION_CATEGORY.WEAPON,
+  WEAPON:
+    COLLISION_CATEGORY.WORLD |
+    COLLISION_CATEGORY.PLAYER |
+    COLLISION_CATEGORY.ENEMY |
+    COLLISION_CATEGORY.WEAPON,
 } as const;
 
 // Ragdoll dimensions (meters) & masses (kg)
@@ -116,8 +130,8 @@ export const PLAYER_JUMP_IMPULSE = 84;
 export const JUMP_COOLDOWN_SEC = 0.15;
 
 // Weapon & Hit-Stop
-export const HIT_STOP_DURATION_MS = 40;
-export const CRIT_HIT_STOP_DURATION_MS = 60;
+export const HIT_STOP_DURATION_MS = 70;
+export const CRIT_HIT_STOP_DURATION_MS = 105;
 export const CRIT_IMPACT_SPEED_MPS = 8.0;
 export const CRIT_WAR_HAMMER_SPEED_MPS = 6.5;
 export const CRIT_DAMAGE_MULTIPLIER = 1.35;
@@ -127,6 +141,25 @@ export const HIT_COOLDOWN_SEC = 0.14;
 export const MIN_WEAPON_IMPACT_SPEED = 2.0;
 export const WEAPON_KNOCKBACK_IMPULSE = 14;
 export const MAX_IMPACT_EVENTS_PER_STEP = 16;
+
+// Week 6 playtest fixes: a swing that starts already touching a fighter keeps
+// re-sampling the overlap for this long, so a blade stuck inside a mob still
+// connects instead of only registering the first begin-contact event.
+export const SWING_CONTACT_WINDOW_SEC = 0.22;
+export const SWING_CONTACT_MIN_DAMAGE_MULT = 0.4;
+export const SWING_CONTACT_KNOCKBACK_MULT = 0.4;
+
+// Week 6 playtest fixes: walking into a crowd body-checks the enemies aside
+// instead of letting them wall the player in. Impulses are applied per fixed
+// step, so they stay small; the mass scale keeps big enemies heavier.
+export const CROWD_SHOVE_RADIUS_M = 1.5;
+export const CROWD_SHOVE_IMPULSE = 0.12;
+export const CROWD_SHOVE_MAX_TARGETS = 3;
+export const PLAYER_CROWD_BREAK_IMPULSE = 0.22;
+
+// PvP duels use a short hit i-frame (the per-target weapon cooldown already
+// prevents machine-gun hits) so traded blows stay responsive.
+export const PVP_HIT_INVULN_SEC = 0.12;
 
 // Week 4: VFX, Object Pooling & Physics LOD (PEGI 12, zero red blood)
 export const MAX_VFX_PARTICLES = 300;
@@ -146,6 +179,11 @@ export const PALETTE = {
   PLAYER_PRIMARY: 0x00e5ff,
   PLAYER_ACCENT: 0xffd54f,
   PLAYER_OUTLINE: 0xffffff,
+  // Local P2 stays in the colorblind-safe player family (lime + gold),
+  // clearly apart from the orange/purple enemy palette.
+  PLAYER2_PRIMARY: 0x76ff03,
+  PLAYER2_ACCENT: 0xffd54f,
+  PLAYER2_OUTLINE: 0xffffff,
   ENEMY_PRIMARY: 0xff5722,
   ENEMY_ACCENT: 0x9c27b0,
   ENEMY_OUTLINE: 0xffe0b2,
@@ -347,6 +385,9 @@ export const BARREL_TRIGGER_IMPACT_SPEED = 2.0;
 
 export const PLAYER_MAX_HP = 100;
 export const PLAYER_INVULN_DURATION_SEC = 0.45;
+export const DUEL_ROUND_END_SEC = 1.4;
+export const DUEL_WINS_NEEDED = 2;
+export const COOP_REVIVE_HP_FRACTION = 0.5;
 export const CORPSE_DESPAWN_SEC = 1.5;
 export const WAVE_HP_SCALE_BASE = 1.2;
 export const MAX_ACTIVE_ENEMIES = MAX_ACTIVE_RAGDOLLS - 1;

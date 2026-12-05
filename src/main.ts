@@ -2,6 +2,7 @@ import { AudioManager, type AudioPlayOptions } from './audio/AudioManager';
 import {
   BOSS_KILL_SLOW_MO_DURATION_SEC,
   BOSS_KILL_SLOW_MO_SCALE,
+  COOP_REVIVE_HP_FRACTION,
   DEFAULT_DUMMY_COUNT,
   MAX_ACTIVE_RAGDOLLS,
   MAX_IMPACT_EVENTS_PER_STEP,
@@ -24,6 +25,7 @@ import {
   PhysicsWorldOptions,
 } from './core/PhysicsWorld';
 import { UpgradeSystem } from './gameplay/UpgradeSystem';
+import { DuelManager } from './gameplay/DuelManager';
 import { TOTAL_WAVES, WaveManager } from './gameplay/WaveManager';
 import type {
   BossInfoSnapshot,
@@ -32,6 +34,7 @@ import type {
 } from './gameplay/WaveTypes';
 import { WeaponSystem } from './gameplay/WeaponSystem';
 import { ArenaScene, CombatSceneRenderState } from './scenes/ArenaScene';
+import { ModeSelect, parsePlayModeParam, type PlayMode } from './ui/ModeSelect';
 
 export interface WobbleDebugState {
   fps: number;
@@ -48,6 +51,10 @@ export interface WobbleDebugState {
   enemiesLeft: number;
   playerHp: number;
   playerMaxHp: number;
+  player2X?: number;
+  player2Y?: number;
+  player2Hp?: number;
+  player2MaxHp?: number;
   activeWeaponId: WeaponId;
   runState: RunState;
   totalKilled: number;
@@ -150,6 +157,36 @@ function parseWorldOptions(): ParsedWorldOptions {
   };
 }
 
+/**
+ * Week 6: pick 1P / Versus / Co-op before the physics world exists.
+ * Stress and sandbox query harnesses stay solo so existing FPS tooling and
+ * tests never wait on a menu.
+ */
+async function resolvePlayMode(
+  mountElement: HTMLElement,
+  baseOptions: ParsedWorldOptions,
+): Promise<PlayMode> {
+  if (
+    typeof window === 'undefined' ||
+    baseOptions.stressPreset !== 'none' ||
+    baseOptions.mode === 'sandbox'
+  ) {
+    return '1p';
+  }
+
+  const override = parsePlayModeParam(window.location.search);
+  if (override !== null) {
+    return override;
+  }
+
+  const modeSelect = new ModeSelect(mountElement);
+  try {
+    return await modeSelect.show();
+  } finally {
+    modeSelect.destroy();
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const mountElement = document.getElementById('app');
   if (mountElement === null) {
@@ -158,9 +195,22 @@ async function bootstrap(): Promise<void> {
 
   const inputManager = new InputManager();
   const worldOptions = parseWorldOptions();
+  const playMode = await resolvePlayMode(mountElement, worldOptions);
+  if (playMode !== '1p') {
+    worldOptions.mode = 'combat';
+    worldOptions.dummyCount = 0;
+    worldOptions.localMultiplayer = playMode;
+  }
   const isWave10Stress = worldOptions.stressPreset === 'wave10';
+  const isTwoPlayer = worldOptions.localMultiplayer !== undefined;
+  const isVersus = worldOptions.localMultiplayer === 'versus';
+  const isCoop = worldOptions.localMultiplayer === 'coop';
   const physicsWorld = new PhysicsWorld(worldOptions);
   const isCombatMode = physicsWorld.arenaMode === 'combat';
+  // Keep the menu's [1]/[2]/[3] keypresses out of the first gameplay step.
+  inputManager.pollInput(createEmptyInputState());
+  // PvP is keyboard-only: both duelists auto-aim unless P1 presses Tab.
+  inputManager.setTwoPlayerEnabled(isTwoPlayer, isVersus);
 
   const weaponSystem = new WeaponSystem();
   const upgradeSystem = new UpgradeSystem();
@@ -168,6 +218,8 @@ async function bootstrap(): Promise<void> {
     upgradeSystem,
     enableRoguelite: !isWave10Stress,
   });
+  const duelManager = isVersus ? new DuelManager() : null;
+  const usesWaveRun = isCombatMode && !isVersus;
   if (isCombatMode) {
     physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
     if (isWave10Stress) {
@@ -196,6 +248,7 @@ async function bootstrap(): Promise<void> {
   );
 
   const inputState = createEmptyInputState();
+  const p2InputState = createEmptyInputState();
 
   const impactBuffer: ImpactEvent[] = [];
   for (let i = 0; i < IMPACT_BUFFER_CAPACITY; i++) {
@@ -324,6 +377,9 @@ async function bootstrap(): Promise<void> {
     inputState.swingTriggered = false;
     inputState.aimActive = false;
     inputState.weaponSlotPressed = 0;
+    if (isTwoPlayer) {
+      inputManager.pollSecondPlayerInput(p2InputState);
+    }
   };
 
   arenaScene.setDraftCallbacks(
@@ -389,6 +445,16 @@ async function bootstrap(): Promise<void> {
     draftOfferedCards: upgradeSystem.getOfferedCards(),
     draftRerollsRemaining: upgradeSystem.getRerollsRemaining(),
     runGold: waveManager.runGold,
+    hasSecondPlayer: isTwoPlayer,
+    player2Hp: physicsWorld.player2?.hp ?? 0,
+    player2MaxHp: physicsWorld.player2?.maxHp ?? 1,
+    isVersus,
+    duelRound: duelManager?.roundNumber ?? 1,
+    duelP1Wins: duelManager?.p1Wins ?? 0,
+    duelP2Wins: duelManager?.p2Wins ?? 0,
+    duelPhase: duelManager?.phase ?? 'fight',
+    duelRoundWinner: duelManager?.roundWinner ?? 0,
+    duelMatchWinner: duelManager?.matchWinner ?? 0,
   };
 
   let bufferedImpactCount = 0;
@@ -467,6 +533,16 @@ async function bootstrap(): Promise<void> {
     combatRenderState.draftOfferedCards = upgradeSystem.getOfferedCards();
     combatRenderState.draftRerollsRemaining = upgradeSystem.getRerollsRemaining();
     combatRenderState.runGold = waveManager.runGold;
+    combatRenderState.hasSecondPlayer = isTwoPlayer;
+    combatRenderState.player2Hp = physicsWorld.player2?.hp ?? 0;
+    combatRenderState.player2MaxHp = physicsWorld.player2?.maxHp ?? 1;
+    combatRenderState.isVersus = isVersus;
+    combatRenderState.duelRound = duelManager?.roundNumber ?? 1;
+    combatRenderState.duelP1Wins = duelManager?.p1Wins ?? 0;
+    combatRenderState.duelP2Wins = duelManager?.p2Wins ?? 0;
+    combatRenderState.duelPhase = duelManager?.phase ?? 'fight';
+    combatRenderState.duelRoundWinner = duelManager?.roundWinner ?? 0;
+    combatRenderState.duelMatchWinner = duelManager?.matchWinner ?? 0;
   };
 
   const onFixedStep = (dtSec: number): number => {
@@ -476,6 +552,9 @@ async function bootstrap(): Promise<void> {
     }
 
     inputManager.pollInput(inputState);
+    if (isTwoPlayer) {
+      inputManager.pollSecondPlayerInput(p2InputState);
+    }
 
     if (isCombatMode && inputState.weaponSlotPressed !== 0) {
       const prevWeaponId = weaponSystem.activeWeaponId;
@@ -488,9 +567,12 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    const wasPlayerDead = physicsWorld.isPlayerDead();
+    const wasAnyPlayerDead = physicsWorld.isAnyPlayerDead();
 
     physicsWorld.applyInput(inputState);
+    if (isTwoPlayer) {
+      physicsWorld.applySecondPlayerInput(p2InputState);
+    }
     const stepOut = physicsWorld.step(
       dtSec,
       VELOCITY_ITERATIONS,
@@ -498,8 +580,17 @@ async function bootstrap(): Promise<void> {
     );
 
     let playedPickupThisStep = false;
-    if (isCombatMode) {
+    if (usesWaveRun) {
+      const runStateBeforeUpdate = waveManager.runState;
       waveManager.update(dtSec, physicsWorld);
+      if (
+        isCoop &&
+        runStateBeforeUpdate !== 'wave_clear' &&
+        waveManager.runState === 'wave_clear'
+      ) {
+        // Co-op: a cleared wave brings the downed teammate back into the fight.
+        physicsWorld.reviveDownedPlayers(COOP_REVIVE_HP_FRACTION);
+      }
 
       const supplyCount = waveManager.supplyEventCount;
       for (let i = 0; i < supplyCount; i++) {
@@ -519,6 +610,23 @@ async function bootstrap(): Promise<void> {
           dst.worldY = src.worldY;
           dst.amount = src.amount;
           bufferedSupplyCount += 1;
+        }
+      }
+    }
+
+    if (duelManager !== null) {
+      const p1 = physicsWorld.player;
+      const p2 = physicsWorld.player2;
+      if (p2 !== null) {
+        const duelUpdate = duelManager.update(
+          dtSec,
+          !p1.dead && p1.hp > 0,
+          !p2.dead && p2.hp > 0,
+        );
+        if (duelUpdate !== null) {
+          if (duelUpdate.nextRoundStarted) {
+            physicsWorld.resetPlayersForDuel();
+          }
         }
       }
     }
@@ -674,7 +782,8 @@ async function bootstrap(): Promise<void> {
       );
     }
 
-    const playerDiedThisStep = !wasPlayerDead && physicsWorld.isPlayerDead();
+    const playerDiedThisStep =
+      !wasAnyPlayerDead && physicsWorld.isAnyPlayerDead();
     if (killCount > 0 || playerDiedThisStep) {
       audioManager.playSfx('death');
     }
@@ -760,14 +869,20 @@ async function bootstrap(): Promise<void> {
         bufferedCorpseFreezeCount = 0;
         bufferedLightningArcCount = 0;
         bufferedSpecialEventCount = 0;
+        if (duelManager !== null) {
+          duelManager.reset();
+        }
         physicsWorld.resetArena();
-        if (isCombatMode) {
+        if (usesWaveRun) {
           weaponSystem.reset();
           if (isWave10Stress) {
             waveManager.startWave10Stress(physicsWorld);
           } else {
             waveManager.startRun();
           }
+          physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
+        } else if (isVersus) {
+          weaponSystem.reset();
           physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
         }
         fixedTimestep.reset();
@@ -834,6 +949,14 @@ async function bootstrap(): Promise<void> {
       : physicsWorld.dummies.length;
     debugState.playerHp = physicsWorld.player.hp;
     debugState.playerMaxHp = physicsWorld.player.maxHp;
+    const p2 = physicsWorld.player2;
+    if (p2 !== null) {
+      const p2Pos = p2.bodies.torso.getPosition();
+      debugState.player2X = Math.round(p2Pos.x * 100) / 100;
+      debugState.player2Y = Math.round(p2Pos.y * 100) / 100;
+      debugState.player2Hp = p2.hp;
+      debugState.player2MaxHp = p2.maxHp;
+    }
     debugState.activeWeaponId = weaponSystem.activeWeaponId;
     debugState.runState = isCombatMode ? waveManager.runState : 'playing';
     debugState.totalKilled = isCombatMode ? waveManager.totalKilled : 0;

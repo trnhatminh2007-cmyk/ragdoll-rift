@@ -672,7 +672,6 @@ export class WaveManager {
       return;
     }
 
-    const hasPlayerPos = world.getPlayerPosition(this._playerPosScratch);
     const pickupRadiusSq = SUPPLY_PICKUP_RADIUS_M * SUPPLY_PICKUP_RADIUS_M;
     const magnetRadiusM =
       this._rogueliteEnabled && this._upgradeSystem !== null
@@ -720,6 +719,14 @@ export class WaveManager {
         }
       }
 
+      const hasPlayerPos =
+        world.getClosestPlayerPosition !== undefined
+          ? world.getClosestPlayerPosition(
+              drop.x,
+              drop.y,
+              this._playerPosScratch,
+            )
+          : world.getPlayerPosition(this._playerPosScratch);
       if (hasPlayerPos) {
         if (magnetRadiusM > 0 && magnetSpeedMps > 0) {
           const mdx = this._playerPosScratch.x - drop.x;
