@@ -1,7 +1,9 @@
 import {
   Application,
+  Assets,
   Container,
   Graphics,
+  NineSliceSprite,
   Particle,
   ParticleContainer,
   Rectangle,
@@ -10,7 +12,17 @@ import {
   TextStyle,
   Texture,
 } from 'pixi.js';
-import type { AudioController } from '../audio/AudioManager';
+import {
+  AVAILABLE_PROP_ASSETS,
+  AVAILABLE_UI_ASSETS,
+  type PropAssetId,
+  type UiAssetId,
+} from '../config/assetManifest';
+import {
+  VFX_SHEET_MANIFEST,
+  type VfxSheetId,
+} from '../config/vfxManifest';
+import type { AudioController, SfxId } from '../audio/AudioManager';
 import {
   ARENA_HEIGHT_M,
   ARENA_PLATFORMS,
@@ -46,6 +58,8 @@ import {
   WALL_THICKNESS_M,
   WEAPON_HEIGHT_M,
   WEAPON_WIDTH_M,
+  resolveEnemyColors,
+  type ColorblindMode,
   type WeaponId,
 } from '../config/constants';
 import { STRINGS } from '../config/strings';
@@ -72,6 +86,8 @@ import type {
 } from '../gameplay/WaveTypes';
 import { STARTER_WEAPONS, WEAPON_SLOT_ORDER } from '../gameplay/WeaponSystem';
 import { DraftModal } from '../ui/DraftModal';
+import { FONT_BODY, FONT_DISPLAY } from '../ui/fonts';
+import { getWeaponDisplayName } from '../ui/weaponLabels';
 
 const HUD_UPDATE_INTERVAL_MS = 100;
 const SHAKE_DECAY_PER_SEC = 14;
@@ -80,6 +96,11 @@ const TOUCH_JOYSTICK_RADIUS_PX = 60;
 const TOUCH_JOYSTICK_KNOB_RADIUS_PX = 22;
 const POPUP_NORMAL_LIFE_SEC = 0.55;
 const POPUP_CRIT_LIFE_SEC = 0.75;
+
+// Damage-number tiers: light taps stay small, heavy hits pop bigger. Keeps a
+// 12-damage sword poke from looking identical to a 30-damage hammer slam.
+const DAMAGE_TIER_LIGHT = 8;
+const DAMAGE_TIER_HEAVY = 25;
 const STRESS_VFX_INTERVAL_SEC = 0.22;
 const CORPSE_TEX_SIZE_PX = 32;
 const MAX_LIGHTNING_VISUALS = 16;
@@ -94,6 +115,59 @@ const LIGHTNING_INNER_STROKE = {
   color: PALETTE.PLAYER_OUTLINE,
   width: 2,
   alpha: 1,
+};
+
+const WEAPON_ASSET_PATHS: Record<WeaponId, string> = {
+  knight_sword: './assets/weapons/knight_sword.png',
+  war_hammer: './assets/weapons/war_hammer.png',
+  long_spear: './assets/weapons/long_spear.png',
+  frying_pan: './assets/weapons/frying_pan.png',
+  laser_sword: './assets/weapons/laser_sword.png',
+  grenade_launcher: './assets/weapons/grenade_launcher.png',
+};
+const ARENA_BG_ASSET_PATH = './assets/arena/arena_bg.webp';
+const PROP_ASSET_PATHS: Record<PropAssetId, string> = {
+  platform: './assets/props/platform.png',
+  bounce_pad: './assets/props/bounce_pad.png',
+  spike_pit: './assets/props/spike_pit.png',
+  explosive_barrel: './assets/props/explosive_barrel.png',
+  healing_apple: './assets/props/healing_apple.png',
+  shockwave_bomb: './assets/props/shockwave_bomb.png',
+};
+const UI_ASSET_PATHS: Record<UiAssetId, string> = {
+  panel_frame: './assets/ui/panel_frame.png',
+  card_frame: './assets/ui/card_frame.png',
+  btn_primary: './assets/ui/btn_primary.png',
+  btn_secondary: './assets/ui/btn_secondary.png',
+};
+const MAX_VFX_ANIM_SLOTS = 48;
+const VFX_SHEET_IDS: readonly VfxSheetId[] = [
+  'explosion_sheet',
+  'hit_spark_sheet',
+  'slash_arc_sheet',
+  'lightning_sheet',
+  'fireball_sheet',
+  'smoke_poof_sheet',
+  'heal_pickup_sheet',
+] as const;
+
+const BARREL_WARN_RADIUS_M = 2.6;
+const WEAPON_GRIP_ANCHOR_X = 0.1;
+const WEAPON_GRIP_ANCHOR_Y = 0.5;
+const WEAPON_PHYSICS_GRIP_OFFSET_RATIO = 0.42;
+const WEAPON_VISUAL_SCALE = 1.38;
+const SWING_TRAIL_CAPACITY = 10;
+const SWING_TRAIL_LIFE_SEC = 0.18;
+const SWING_TRAIL_MIN_ANG_VEL = 2.0;
+const CRIT_WEAPON_FLASH_SEC = 0.16;
+
+const WEAPON_TRAIL_COLORS: Record<WeaponId, { outer: number; inner: number }> = {
+  knight_sword: { outer: 0xb2ebf2, inner: 0xffffff },
+  long_spear: { outer: 0x80deea, inner: 0xffffff },
+  war_hammer: { outer: 0xff9100, inner: 0xfff59d },
+  frying_pan: { outer: 0xffab40, inner: 0xffe082 },
+  laser_sword: { outer: 0x00e5ff, inner: 0xe0ffff },
+  grenade_launcher: { outer: 0xffd54f, inner: 0xfff8e1 },
 };
 
 export interface CombatSceneRenderState {
@@ -128,6 +202,8 @@ export interface CombatSceneRenderState {
   draftOfferedCards?: readonly UpgradeCardId[];
   draftRerollsRemaining?: number;
   runGold?: number;
+  /** Week 8: gold actually banked when this run ended (0 while playing). */
+  runGoldEarned?: number;
 
   // Week 6: local 2P HUD & Versus Best-of-3 scoreboard
   hasSecondPlayer?: boolean;
@@ -150,8 +226,22 @@ interface FighterVisual {
   rightArm: Graphics;
   leftLeg: Graphics;
   rightLeg: Graphics;
-  weapon: Graphics | null;
+  weapon: Container | null;
+  weaponTintTarget: Sprite | Graphics | null;
+  weaponId: WeaponId;
+  weaponCritFlashSec: number;
+  swingTrail: Graphics | null;
+  trailTipXs: Float64Array;
+  trailTipYs: Float64Array;
+  trailBaseXs: Float64Array;
+  trailBaseYs: Float64Array;
+  trailAges: Float64Array;
+  trailHead: number;
+  trailCount: number;
   overheadMarker: Graphics | null;
+  /** Week 8 (B6): small overhead HP bar for regular enemies. */
+  hpBar: Graphics | null;
+  hpBarRatio: number;
 }
 
 type ParticleKind = 'spark' | 'smoke' | 'shard';
@@ -204,12 +294,12 @@ interface PooledFrozenCorpse {
 
 interface SupplyDropVisual {
   container: Container;
-  apple: Graphics;
-  bomb: Graphics;
+  apple: Container;
+  bomb: Container;
 }
 
 interface WeaponPillVisual {
-  slot: 1 | 2 | 3;
+  slot: 1 | 2 | 3 | 4 | 5 | 6;
   weaponId: WeaponId;
   container: Container;
   inactiveBg: Graphics;
@@ -221,6 +311,20 @@ interface ProjectileVisualSlot {
   container: Container;
   slash: Graphics;
   fireball: Graphics;
+  slashSprite: Sprite | null;
+  fireballSprite: Sprite | null;
+}
+
+interface PooledVfxAnim {
+  sprite: Sprite;
+  frames: Texture[] | null;
+  frameCount: number;
+  fps: number;
+  elapsedSec: number;
+  worldX: number;
+  worldY: number;
+  baseScaleX: number;
+  baseScaleY: number;
 }
 
 interface LightningArcVisualSlot {
@@ -285,17 +389,6 @@ function isTouchLayoutForced(): boolean {
   return params.get('touch') === '1';
 }
 
-function getWeaponDisplayName(weaponId: WeaponId): string {
-  switch (weaponId) {
-    case 'knight_sword':
-      return STRINGS.WEAPON_KNIGHT_SWORD;
-    case 'war_hammer':
-      return STRINGS.WEAPON_WAR_HAMMER;
-    case 'long_spear':
-      return STRINGS.WEAPON_LONG_SPEAR;
-  }
-}
-
 export class ArenaScene {
   private readonly app = new Application();
   private readonly worldContainer = new Container();
@@ -310,6 +403,11 @@ export class ArenaScene {
 
   private readonly _draftModal = new DraftModal();
   private readonly projectileVisuals: ProjectileVisualSlot[] = [];
+  private readonly vfxFramesBySheet = new Map<VfxSheetId, Texture[]>();
+  private vfxAnimPool: ObjectPool<PooledVfxAnim> | null = null;
+  private readonly activeVfxAnims: PooledVfxAnim[] = [];
+  private lastPlayerAirJumps = 0;
+  private lastPlayerGrounded = true;
   private readonly lightningArcVisuals: LightningArcVisualSlot[] = [];
   private lightningArcCursor = 0;
   private readonly shockwaveRingVisuals: ShockwaveRingSlot[] = [];
@@ -320,10 +418,19 @@ export class ArenaScene {
   private vfxElapsedSec = 0;
 
   private readonly arenaGraphics = new Graphics();
+  private readonly weaponTextures = new Map<WeaponId, Texture>();
+  private readonly propTextures = new Map<PropAssetId, Texture>();
+  private readonly uiTextures = new Map<UiAssetId, Texture>();
+  private readonly platformSprites: Sprite[] = [];
+  private arenaBgTexture: Texture | null = null;
+  private arenaBgSprite: Sprite | null = null;
+  private readonly trailFillStyle = { color: 0xffffff, alpha: 0.5 };
+  private readonly trailStrokeStyle = { color: 0xffffff, width: 3, alpha: 0.8 };
   private readonly spikePitGraphics = new Graphics();
-  private readonly bouncePadGraphics: Graphics[] = [];
+  private spikePitSprite: Sprite | null = null;
+  private readonly bouncePadGraphics: Container[] = [];
   private readonly bouncePadFlashSec: number[] = [0, 0];
-  private readonly barrelGraphics: Graphics[] = [];
+  private readonly barrelGraphics: Container[] = [];
   private readonly supplyDropVisuals: SupplyDropVisual[] = [];
 
   private readonly joystickRing = new Graphics();
@@ -351,7 +458,9 @@ export class ArenaScene {
   private debrisPool: ObjectPool<PooledDebris> | null = null;
   private readonly activeDebris: PooledDebris[] = [];
 
+  private popupLightStyle!: TextStyle;
   private popupNormalStyle!: TextStyle;
+  private popupHeavyStyle!: TextStyle;
   private popupCritStyle!: TextStyle;
   private popupPlayerHitStyle!: TextStyle;
   private popupHealStyle!: TextStyle;
@@ -389,6 +498,11 @@ export class ArenaScene {
   private readonly combatHudContainer = new Container();
   private hpBarBg!: Graphics;
   private hpBarFill!: Graphics;
+  private hpBarTrail!: Graphics;
+  private displayedHpTrailRatio = 1;
+  private lastHudFrameMs = 0;
+  private goldPopSec = 0;
+  private waveBadgeBg!: Graphics;
   private hpBarWidthPx = 220;
   private hpText!: Text;
   private waveStatusText!: Text;
@@ -398,7 +512,15 @@ export class ArenaScene {
     { x: 0, y: 0, width: 0, height: 0 },
     { x: 0, y: 0, width: 0, height: 0 },
     { x: 0, y: 0, width: 0, height: 0 },
+    { x: 0, y: 0, width: 0, height: 0 },
+    { x: 0, y: 0, width: 0, height: 0 },
+    { x: 0, y: 0, width: 0, height: 0 },
   ];
+  private usableWeaponIds: ReadonlySet<WeaponId> = new Set<WeaponId>([
+    'knight_sword',
+    'war_hammer',
+    'long_spear',
+  ]);
 
   private readonly bossHudContainer = new Container();
   private bossNameText!: Text;
@@ -406,6 +528,15 @@ export class ArenaScene {
   private bossBarFill!: Graphics;
   private bossBarWidthPx = 280;
   private waveClearBannerText!: Text;
+
+  // Week 8 Phase 3: Rift wave storytelling banner + throttled combat SFX.
+  private waveBannerContainer!: Container;
+  private waveBannerBg!: Graphics;
+  private waveBannerTitle!: Text;
+  private waveBannerSubtitle!: Text;
+  private waveBannerSec = 0;
+  private waveBannerBaseY = 0;
+  private lastSfxAtMs: Partial<Record<SfxId, number>> = {};
 
   // Week 6: local P2 status bar + Versus score/banner
   private hasSecondPlayer = false;
@@ -422,11 +553,13 @@ export class ArenaScene {
   private readonly overlayContainer = new Container();
   private overlayBackdrop!: Graphics;
   private overlayPanel!: Graphics;
+  private overlayNineSlice: NineSliceSprite | null = null;
   private overlayTitleText!: Text;
   private overlayStatsText!: Text;
   private overlayHintText!: Text;
   private restartButtonContainer!: Container;
   private restartButtonBg!: Graphics;
+  private restartBtnNineSlice: NineSliceSprite | null = null;
   private restartButtonText!: Text;
   private readonly restartButtonHitRect: HitRect = {
     x: 0,
@@ -434,6 +567,39 @@ export class ArenaScene {
     width: 0,
     height: 0,
   };
+
+  // Week 8: game-over overlay actions (meta shop + accessibility panel).
+  private shopButtonContainer!: Container;
+  private shopButtonBg!: Graphics;
+  private shopBtnNineSlice: NineSliceSprite | null = null;
+  private shopButtonText!: Text;
+  private settingsButtonContainer!: Container;
+  private settingsButtonBg!: Graphics;
+  private settingsBtnNineSlice: NineSliceSprite | null = null;
+  private settingsButtonText!: Text;
+  private readonly shopButtonHitRect: HitRect = {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  };
+  private readonly settingsButtonHitRect: HitRect = {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  };
+  private onOpenShop: (() => void) | null = null;
+  private onOpenSettings: (() => void) | null = null;
+
+  // Week 8: gold HUD + onboarding + colorblind palette + i-frame flash.
+  private goldText!: Text;
+  private onboardingText!: Text;
+  private onboardingHideAtMs = 0;
+  private onboardingShown = false;
+  private colorblindMode: ColorblindMode = 'default';
+  private lastDisplayedGold = -1;
+  private lastSeenGold = -1;
 
   private containerElement: HTMLElement | null = null;
   private inputManager: InputManager | null = null;
@@ -461,6 +627,10 @@ export class ArenaScene {
   private lastDisplayedTouch = isTouchDevice() || isTouchLayoutForced();
   private readonly touchDeviceSupported =
     isTouchDevice() || isTouchLayoutForced();
+  /** FPS/debug text is opt-in (`?debug=1`) so normal builds look like a game. */
+  private readonly showDebugHud =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).has('debug');
   private lastDisplayedHp = -1;
   private lastDisplayedMaxHp = -1;
   private lastDisplayedWave = -1;
@@ -503,10 +673,44 @@ export class ArenaScene {
     }
   }
 
+  setOverlayCallbacks(callbacks: {
+    onOpenShop: () => void;
+    onOpenSettings: () => void;
+  }): void {
+    this.onOpenShop = callbacks.onOpenShop;
+    this.onOpenSettings = callbacks.onOpenSettings;
+  }
+
+  /** Week 8: hide pills for weapons the player has not unlocked (or trialled). */
+  setWeaponLoadout(ids: readonly WeaponId[]): void {
+    this.usableWeaponIds = new Set<WeaponId>(ids);
+    for (let i = 0; i < this.weaponPills.length; i++) {
+      const pill = this.weaponPills[i];
+      pill.container.visible = this.usableWeaponIds.has(pill.weaponId);
+    }
+    if (this.initialized) {
+      this.layoutCombatHud(16, 12);
+    }
+  }
+
+  /**
+   * Week 8 accessibility: swap the enemy team palette. Fighter visuals bake
+   * their colors into Graphics, so they are rebuilt once from the physics state.
+   */
+  setColorblindMode(mode: ColorblindMode): void {
+    if (this.colorblindMode === mode) {
+      return;
+    }
+    this.colorblindMode = mode;
+    for (let i = this.fighterVisuals.length - 1; i >= 0; i--) {
+      this.destroyFighterVisualAt(i);
+    }
+    this.fighterVisualsById.clear();
+  }
+
   get activeDamagePopupCount(): number {
     return this.damagePopupPool?.activeCount ?? 0;
   }
-
   get activeFrozenCorpseCount(): number {
     return this.frozenCorpsePool?.activeCount ?? 0;
   }
@@ -623,8 +827,17 @@ export class ArenaScene {
     this.worldContainer.addChild(this.combatVfxLayer);
     this.worldContainer.addChild(this.debrisLayer);
 
-    this.buildArenaGraphics();
+    await this.preloadSceneAssets();
+    if (this.destroyed) {
+      this.app.destroy(true, { children: true });
+      return;
+    }
+
     this.arenaLayer.addChild(this.arenaGraphics);
+    this.buildArenaGraphics();
+    if (this.arenaBgSprite !== null) {
+      this.arenaLayer.addChildAt(this.arenaBgSprite, 0);
+    }
 
     if (this.isCombatMode) {
       this.buildCombatHazardVisuals();
@@ -726,12 +939,18 @@ export class ArenaScene {
     }
 
     if (this.overlayContainer.visible) {
-      const r = this.restartButtonHitRect;
+      if (this.hitTestRect(this.restartButtonHitRect, localX, localY)) {
+        return true;
+      }
       if (
-        localX >= r.x &&
-        localX <= r.x + r.width &&
-        localY >= r.y &&
-        localY <= r.y + r.height
+        this.shopButtonContainer.visible &&
+        this.hitTestRect(this.shopButtonHitRect, localX, localY)
+      ) {
+        return true;
+      }
+      if (
+        this.settingsButtonContainer.visible &&
+        this.hitTestRect(this.settingsButtonHitRect, localX, localY)
       ) {
         return true;
       }
@@ -740,26 +959,128 @@ export class ArenaScene {
     return false;
   }
 
+  private hitTestRect(r: HitRect, x: number, y: number): boolean {
+    return x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height;
+  }
+
+  private async preloadSceneAssets(): Promise<void> {
+    const weaponJobs = WEAPON_SLOT_ORDER.map(async (id) => {
+      try {
+        const tex = await Assets.load<Texture>(WEAPON_ASSET_PATHS[id]);
+        if (tex != null && !this.destroyed) {
+          this.weaponTextures.set(id, tex);
+        }
+      } catch {
+        // Keep procedural Graphics fallback if texture fails to load
+      }
+    });
+    const propJobs = AVAILABLE_PROP_ASSETS.map(async (id) => {
+      try {
+        const tex = await Assets.load<Texture>(PROP_ASSET_PATHS[id]);
+        if (tex != null && !this.destroyed) {
+          this.propTextures.set(id, tex);
+        }
+      } catch {
+        // Keep procedural Graphics fallback if prop texture fails to load
+      }
+    });
+    const uiJobs = AVAILABLE_UI_ASSETS.map(async (id) => {
+      try {
+        const tex = await Assets.load<Texture>(UI_ASSET_PATHS[id]);
+        if (tex != null && !this.destroyed) {
+          this.uiTextures.set(id, tex);
+        }
+      } catch {
+        // Keep procedural Graphics fallback if UI texture fails to load
+      }
+    });
+    const vfxJobs = VFX_SHEET_IDS.map(async (id) => {
+      try {
+        const meta = VFX_SHEET_MANIFEST[id];
+        const sheetTex = await Assets.load<Texture>(meta.path);
+        if (sheetTex != null && !this.destroyed) {
+          const frames: Texture[] = [];
+          for (let i = 0; i < meta.frameCount; i++) {
+            frames.push(
+              new Texture({
+                source: sheetTex.source,
+                frame: new Rectangle(
+                  i * meta.cellWidth,
+                  0,
+                  meta.cellWidth,
+                  meta.cellHeight,
+                ),
+              }),
+            );
+          }
+          this.vfxFramesBySheet.set(id, frames);
+        }
+      } catch {
+        // Keep procedural fallback VFX if sheet fails to load
+      }
+    });
+    const arenaBgJob = (async () => {
+      try {
+        const tex = await Assets.load<Texture>(ARENA_BG_ASSET_PATH);
+        if (tex != null && !this.destroyed) {
+          this.arenaBgTexture = tex;
+        }
+      } catch {
+        // Keep procedural dark slate grid fallback if backdrop fails to load
+      }
+    })();
+    await Promise.all([
+      ...weaponJobs,
+      ...propJobs,
+      ...uiJobs,
+      ...vfxJobs,
+      arenaBgJob,
+    ]);
+    if (!this.destroyed) {
+      this._draftModal.setUiTextures({
+        cardFrame: this.uiTextures.get('card_frame') ?? null,
+        btnPrimary: this.uiTextures.get('btn_primary') ?? null,
+        btnSecondary: this.uiTextures.get('btn_secondary') ?? null,
+      });
+    }
+  }
+
   private buildArenaGraphics(): void {
     const wPx = ARENA_WIDTH_M * PIXELS_PER_METER;
     const hPx = ARENA_HEIGHT_M * PIXELS_PER_METER;
     const wallPx = WALL_THICKNESS_M * PIXELS_PER_METER;
 
     this.arenaGraphics.clear();
-    this.arenaGraphics.rect(0, 0, wPx, hPx).fill(PALETTE.ARENA_SURFACE);
+    if (this.arenaBgTexture !== null) {
+      if (this.arenaBgSprite === null) {
+        this.arenaBgSprite = new Sprite(this.arenaBgTexture);
+        this.arenaBgSprite.anchor.set(0.5, 0.5);
+      } else {
+        this.arenaBgSprite.texture = this.arenaBgTexture;
+      }
+      const texW = Math.max(1, this.arenaBgTexture.width);
+      const texH = Math.max(1, this.arenaBgTexture.height);
+      const bgScale = Math.max(wPx / texW, hPx / texH);
+      this.arenaBgSprite.position.set(wPx * 0.5, hPx * 0.5);
+      this.arenaBgSprite.scale.set(bgScale);
+      this.arenaBgSprite.alpha = 0.88;
+    } else {
+      this.arenaGraphics.rect(0, 0, wPx, hPx).fill(PALETTE.ARENA_SURFACE);
+    }
 
     const gridStepPx = 2 * PIXELS_PER_METER;
+    const gridAlpha = this.arenaBgTexture !== null ? 0.08 : 0.28;
     for (let x = gridStepPx; x < wPx; x += gridStepPx) {
       this.arenaGraphics
         .moveTo(x, wallPx)
         .lineTo(x, hPx - wallPx)
-        .stroke({ color: PALETTE.ARENA_BORDER, width: 1, alpha: 0.28 });
+        .stroke({ color: PALETTE.ARENA_BORDER, width: 1, alpha: gridAlpha });
     }
     for (let y = gridStepPx; y < hPx; y += gridStepPx) {
       this.arenaGraphics
         .moveTo(wallPx, y)
         .lineTo(wPx - wallPx, y)
-        .stroke({ color: PALETTE.ARENA_BORDER, width: 1, alpha: 0.28 });
+        .stroke({ color: PALETTE.ARENA_BORDER, width: 1, alpha: gridAlpha });
     }
 
     this.arenaGraphics
@@ -777,6 +1098,14 @@ export class ArenaScene {
       .rect(wallPx, wallPx, wPx - wallPx * 2, hPx - wallPx * 2)
       .stroke({ color: 0x60708f, width: 2 });
 
+    for (let i = this.platformSprites.length - 1; i >= 0; i--) {
+      const old = this.platformSprites[i];
+      old.parent?.removeChild(old);
+      old.destroy();
+    }
+    this.platformSprites.length = 0;
+
+    const platformTex = this.propTextures.get('platform');
     for (let i = 0; i < ARENA_PLATFORMS.length; i++) {
       const p = ARENA_PLATFORMS[i];
       const platX = (p.centerX - p.width * 0.5) * PIXELS_PER_METER;
@@ -785,18 +1114,29 @@ export class ArenaScene {
       const platW = p.width * PIXELS_PER_METER;
       const platH = p.height * PIXELS_PER_METER;
 
-      this.arenaGraphics
-        .rect(platX, platY, platW, platH)
-        .fill(PALETTE.ARENA_BORDER)
-        .stroke({ color: 0x60708f, width: 2 });
-      this.arenaGraphics
-        .rect(platX + 1, platY + 1, platW - 2, 3)
-        .fill(0x8fa3bf);
+      if (platformTex !== undefined) {
+        const sprite = new Sprite(platformTex);
+        // Align cyan beveled landing deck directly to platY while keeping rune face crisp below
+        sprite.anchor.set(0.5, 0.22);
+        sprite.position.set(p.centerX * PIXELS_PER_METER, platY);
+        sprite.width = platW + 8;
+        sprite.height = Math.max(platH * 1.65, 34);
+        this.platformSprites.push(sprite);
+        this.arenaLayer.addChild(sprite);
+      } else {
+        this.arenaGraphics
+          .rect(platX, platY, platW, platH)
+          .fill(PALETTE.ARENA_BORDER)
+          .stroke({ color: 0x60708f, width: 2 });
+        this.arenaGraphics
+          .rect(platX + 1, platY + 1, platW - 2, 3)
+          .fill(0x8fa3bf);
+      }
     }
   }
 
   private buildCombatHazardVisuals(): void {
-    // 1. Center Spike Pit (geometric metallic spikes + amber caution floor, zero red)
+    // 1. Center Spike Pit (sprite or procedural geometric metallic spikes)
     const pitW = SPIKE_PIT_DEF.width * PIXELS_PER_METER;
     const pitH = SPIKE_PIT_DEF.height * PIXELS_PER_METER;
     const pitLeft = (SPIKE_PIT_DEF.centerX - SPIKE_PIT_DEF.width * 0.5) * PIXELS_PER_METER;
@@ -805,113 +1145,170 @@ export class ArenaScene {
       PIXELS_PER_METER;
 
     this.spikePitGraphics.clear();
-    this.spikePitGraphics
-      .rect(pitLeft, pitTop + pitH * 0.45, pitW, pitH * 0.55)
-      .fill(HAZARD_PALETTE.SPIKE_PIT_BASE)
-      .stroke({ color: HAZARD_PALETTE.SPIKE_PIT_CAUTION, width: 2 });
-
-    // Caution stripes along pit base
-    const stripeW = 14;
-    for (let sx = pitLeft + 4; sx < pitLeft + pitW - 10; sx += stripeW * 2) {
+    const spikeTex = this.propTextures.get('spike_pit');
+    if (spikeTex !== undefined) {
+      if (this.spikePitSprite === null) {
+        this.spikePitSprite = new Sprite(spikeTex);
+        this.spikePitSprite.anchor.set(0.5, 1);
+      } else {
+        this.spikePitSprite.texture = spikeTex;
+      }
+      this.spikePitSprite.position.set(
+        SPIKE_PIT_DEF.centerX * PIXELS_PER_METER,
+        pitTop + pitH,
+      );
+      this.spikePitSprite.width = pitW;
+      this.spikePitSprite.height = Math.max(pitH, 28);
+      this.hazardLayer.addChild(this.spikePitSprite);
+    } else {
       this.spikePitGraphics
-        .rect(sx, pitTop + pitH * 0.68, Math.min(stripeW, pitLeft + pitW - sx - 2), 5)
-        .fill(HAZARD_PALETTE.SPIKE_PIT_CAUTION);
-    }
+        .rect(pitLeft, pitTop + pitH * 0.45, pitW, pitH * 0.55)
+        .fill(HAZARD_PALETTE.SPIKE_PIT_BASE)
+        .stroke({ color: HAZARD_PALETTE.SPIKE_PIT_CAUTION, width: 2 });
 
-    // Geometric spikes
-    const spikeCount = 9;
-    const spikeStep = pitW / spikeCount;
-    for (let i = 0; i < spikeCount; i++) {
-      const baseX = pitLeft + i * spikeStep;
-      const midX = baseX + spikeStep * 0.5;
-      const baseY = pitTop + pitH * 0.55;
-      const tipY = pitTop - 2;
-      this.spikePitGraphics
-        .moveTo(baseX + 2, baseY)
-        .lineTo(midX, tipY)
-        .lineTo(baseX + spikeStep - 2, baseY)
-        .closePath()
-        .fill(HAZARD_PALETTE.SPIKE_PIT_STEEL)
-        .stroke({ color: HAZARD_PALETTE.SPIKE_PIT_CAUTION, width: 1.5 });
+      const stripeW = 14;
+      for (let sx = pitLeft + 4; sx < pitLeft + pitW - 10; sx += stripeW * 2) {
+        this.spikePitGraphics
+          .rect(sx, pitTop + pitH * 0.68, Math.min(stripeW, pitLeft + pitW - sx - 2), 5)
+          .fill(HAZARD_PALETTE.SPIKE_PIT_CAUTION);
+      }
+
+      const spikeCount = 9;
+      const spikeStep = pitW / spikeCount;
+      for (let i = 0; i < spikeCount; i++) {
+        const baseX = pitLeft + i * spikeStep;
+        const midX = baseX + spikeStep * 0.5;
+        const baseY = pitTop + pitH * 0.55;
+        const tipY = pitTop - 2;
+        this.spikePitGraphics
+          .moveTo(baseX + 2, baseY)
+          .lineTo(midX, tipY)
+          .lineTo(baseX + spikeStep - 2, baseY)
+          .closePath()
+          .fill(HAZARD_PALETTE.SPIKE_PIT_STEEL)
+          .stroke({ color: HAZARD_PALETTE.SPIKE_PIT_CAUTION, width: 1.5 });
+      }
+      this.hazardLayer.addChild(this.spikePitGraphics);
     }
-    this.hazardLayer.addChild(this.spikePitGraphics);
 
     // 2. Flanking Bounce Pads
+    const bounceTex = this.propTextures.get('bounce_pad');
     for (let i = 0; i < BOUNCE_PAD_DEFS.length; i++) {
       const pad = BOUNCE_PAD_DEFS[i];
       const padW = pad.width * PIXELS_PER_METER;
       const padH = pad.height * PIXELS_PER_METER;
-      const g = new Graphics()
-        .roundRect(-padW * 0.5, -padH * 0.5, padW, padH, 4)
-        .fill(HAZARD_PALETTE.BOUNCE_PAD_PRIMARY)
-        .stroke({ color: HAZARD_PALETTE.BOUNCE_PAD_ACCENT, width: 2 })
-        .rect(-padW * 0.42, -padH * 0.5, padW * 0.84, 4)
-        .fill(HAZARD_PALETTE.BOUNCE_PAD_ACCENT);
+      const root = new Container();
+      if (bounceTex !== undefined) {
+        const s = new Sprite(bounceTex);
+        s.anchor.set(0.5, 0.5);
+        s.width = padW;
+        s.height = Math.max(padH, 18);
+        root.addChild(s);
+      } else {
+        const g = new Graphics()
+          .roundRect(-padW * 0.5, -padH * 0.5, padW, padH, 4)
+          .fill(HAZARD_PALETTE.BOUNCE_PAD_PRIMARY)
+          .stroke({ color: HAZARD_PALETTE.BOUNCE_PAD_ACCENT, width: 2 })
+          .rect(-padW * 0.42, -padH * 0.5, padW * 0.84, 4)
+          .fill(HAZARD_PALETTE.BOUNCE_PAD_ACCENT);
+        root.addChild(g);
+      }
 
-      g.position.set(
+      root.position.set(
         pad.centerX * PIXELS_PER_METER,
         (ARENA_HEIGHT_M - pad.centerY) * PIXELS_PER_METER,
       );
-      this.bouncePadGraphics.push(g);
-      this.hazardLayer.addChild(g);
+      this.bouncePadGraphics.push(root);
+      this.hazardLayer.addChild(root);
     }
 
     // 3. Explosive Barrels (amber/purple PEGI 12 hazard barrels)
+    const barrelTex = this.propTextures.get('explosive_barrel');
     for (let i = 0; i < EXPLOSIVE_BARREL_DEFS.length; i++) {
       const def = EXPLOSIVE_BARREL_DEFS[i];
       const bW = def.width * PIXELS_PER_METER;
       const bH = def.height * PIXELS_PER_METER;
-      const g = new Graphics()
-        .roundRect(-bW * 0.5, -bH * 0.5, bW, bH, 5)
-        .fill(HAZARD_PALETTE.BARREL_PRIMARY)
-        .stroke({ color: HAZARD_PALETTE.BARREL_OUTLINE, width: 2.5 })
-        .rect(-bW * 0.46, -bH * 0.18, bW * 0.92, bH * 0.36)
-        .fill(HAZARD_PALETTE.BARREL_ACCENT)
-        .moveTo(0, -bH * 0.14)
-        .lineTo(bW * 0.22, 0)
-        .lineTo(0, bH * 0.14)
-        .lineTo(-bW * 0.22, 0)
-        .closePath()
-        .fill(PALETTE.SPARK_COLOR);
+      const root = new Container();
+      if (barrelTex !== undefined) {
+        const s = new Sprite(barrelTex);
+        s.anchor.set(0.5, 0.5);
+        s.width = bW;
+        s.height = bH;
+        root.addChild(s);
+      } else {
+        const g = new Graphics()
+          .roundRect(-bW * 0.5, -bH * 0.5, bW, bH, 5)
+          .fill(HAZARD_PALETTE.BARREL_PRIMARY)
+          .stroke({ color: HAZARD_PALETTE.BARREL_OUTLINE, width: 2.5 })
+          .rect(-bW * 0.46, -bH * 0.18, bW * 0.92, bH * 0.36)
+          .fill(HAZARD_PALETTE.BARREL_ACCENT)
+          .moveTo(0, -bH * 0.14)
+          .lineTo(bW * 0.22, 0)
+          .lineTo(0, bH * 0.14)
+          .lineTo(-bW * 0.22, 0)
+          .closePath()
+          .fill(PALETTE.SPARK_COLOR);
+        root.addChild(g);
+      }
 
-      g.position.set(
+      root.position.set(
         def.centerX * PIXELS_PER_METER,
         (ARENA_HEIGHT_M - def.centerY) * PIXELS_PER_METER,
       );
-      this.barrelGraphics.push(g);
-      this.hazardLayer.addChild(g);
+      this.barrelGraphics.push(root);
+      this.hazardLayer.addChild(root);
     }
   }
 
   private buildSupplyDropVisuals(): void {
+    const appleTex = this.propTextures.get('healing_apple');
+    const bombTex = this.propTextures.get('shockwave_bomb');
     for (let i = 0; i < MAX_ACTIVE_SUPPLY_DROPS; i++) {
       const container = new Container();
       container.visible = false;
 
-      const apple = new Graphics()
-        .circle(0, 2, 13)
-        .fill(HAZARD_PALETTE.SUPPLY_APPLE_PRIMARY)
-        .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 2.5 })
-        .ellipse(4, -12, 6, 3.5)
-        .fill(HAZARD_PALETTE.SUPPLY_APPLE_ACCENT)
-        .rect(-2, -14, 4, 6)
-        .fill(PALETTE.PLAYER_ACCENT);
+      let apple: Container;
+      if (appleTex !== undefined) {
+        const s = new Sprite(appleTex);
+        s.anchor.set(0.5, 0.5);
+        s.width = 30;
+        s.height = 30;
+        apple = s;
+      } else {
+        apple = new Graphics()
+          .circle(0, 2, 13)
+          .fill(HAZARD_PALETTE.SUPPLY_APPLE_PRIMARY)
+          .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 2.5 })
+          .ellipse(4, -12, 6, 3.5)
+          .fill(HAZARD_PALETTE.SUPPLY_APPLE_ACCENT)
+          .rect(-2, -14, 4, 6)
+          .fill(PALETTE.PLAYER_ACCENT);
+      }
       apple.visible = false;
 
-      const bomb = new Graphics()
-        .circle(0, 2, 13)
-        .fill(HAZARD_PALETTE.SUPPLY_BOMB_PRIMARY)
-        .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 2.5 })
-        .moveTo(0, -8)
-        .lineTo(4, 0)
-        .lineTo(10, 2)
-        .lineTo(4, 5)
-        .lineTo(0, 11)
-        .lineTo(-4, 5)
-        .lineTo(-10, 2)
-        .lineTo(-4, 0)
-        .closePath()
-        .fill(HAZARD_PALETTE.SUPPLY_BOMB_ACCENT);
+      let bomb: Container;
+      if (bombTex !== undefined) {
+        const s = new Sprite(bombTex);
+        s.anchor.set(0.5, 0.5);
+        s.width = 32;
+        s.height = 32;
+        bomb = s;
+      } else {
+        bomb = new Graphics()
+          .circle(0, 2, 13)
+          .fill(HAZARD_PALETTE.SUPPLY_BOMB_PRIMARY)
+          .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 2.5 })
+          .moveTo(0, -8)
+          .lineTo(4, 0)
+          .lineTo(10, 2)
+          .lineTo(4, 5)
+          .lineTo(0, 11)
+          .lineTo(-4, 5)
+          .lineTo(-10, 2)
+          .lineTo(-4, 0)
+          .closePath()
+          .fill(HAZARD_PALETTE.SUPPLY_BOMB_ACCENT);
+      }
       bomb.visible = false;
 
       container.addChild(apple);
@@ -923,6 +1320,8 @@ export class ArenaScene {
 
   private buildCombatVfxSystem(): void {
     // 1. Pre-allocated pooled projectile visuals (zero alloc in render)
+    const slashFrames = this.vfxFramesBySheet.get('slash_arc_sheet');
+    const fireballFrames = this.vfxFramesBySheet.get('fireball_sheet');
     for (let i = 0; i < MAX_ACTIVE_PROJECTILES; i++) {
       const container = new Container();
       container.visible = false;
@@ -936,6 +1335,15 @@ export class ArenaScene {
         .stroke({ color: PALETTE.PLAYER_ACCENT, width: 2.5 });
       slash.visible = false;
 
+      let slashSprite: Sprite | null = null;
+      if (slashFrames !== undefined && slashFrames.length > 0) {
+        slashSprite = new Sprite(slashFrames[0]);
+        slashSprite.anchor.set(0.5, 0.5);
+        slashSprite.width = 48;
+        slashSprite.height = 64;
+        slashSprite.visible = false;
+      }
+
       const fireball = new Graphics()
         .circle(0, 0, 14)
         .fill({ color: 0xff9100, alpha: 0.45 })
@@ -945,11 +1353,63 @@ export class ArenaScene {
         .fill(PALETTE.SPARK_COLOR);
       fireball.visible = false;
 
+      let fireballSprite: Sprite | null = null;
+      if (fireballFrames !== undefined && fireballFrames.length > 0) {
+        fireballSprite = new Sprite(fireballFrames[0]);
+        fireballSprite.anchor.set(0.68, 0.5);
+        fireballSprite.width = 62;
+        fireballSprite.height = 38;
+        fireballSprite.visible = false;
+      }
+
       container.addChild(slash);
+      if (slashSprite !== null) {
+        container.addChild(slashSprite);
+      }
       container.addChild(fireball);
+      if (fireballSprite !== null) {
+        container.addChild(fireballSprite);
+      }
       this.combatVfxLayer.addChild(container);
-      this.projectileVisuals.push({ container, slash, fireball });
+      this.projectileVisuals.push({
+        container,
+        slash,
+        fireball,
+        slashSprite,
+        fireballSprite,
+      });
     }
+
+    // 1b. Pre-allocated animated sprite-sheet VFX pool (zero alloc in render)
+    this.vfxAnimPool = new ObjectPool<PooledVfxAnim>(
+      () => {
+        const sprite = new Sprite(Texture.EMPTY);
+        sprite.anchor.set(0.5, 0.5);
+        sprite.visible = false;
+        this.combatVfxLayer.addChild(sprite);
+        return {
+          sprite,
+          frames: null,
+          frameCount: 0,
+          fps: 16,
+          elapsedSec: 0,
+          worldX: 0,
+          worldY: 0,
+          baseScaleX: 1,
+          baseScaleY: 1,
+        };
+      },
+      (slot) => {
+        slot.sprite.visible = false;
+        slot.sprite.tint = 0xffffff;
+        slot.sprite.alpha = 1;
+        slot.sprite.rotation = 0;
+        slot.frames = null;
+        slot.frameCount = 0;
+        slot.elapsedSec = 0;
+      },
+      MAX_VFX_ANIM_SLOTS,
+    );
 
     // 2. Pre-allocated lightning arc graphics
     for (let i = 0; i < MAX_LIGHTNING_VISUALS; i++) {
@@ -1164,29 +1624,43 @@ export class ArenaScene {
   }
 
   private buildDamagePopupSystem(): void {
+    this.popupLightStyle = new TextStyle({
+      fontFamily: FONT_BODY,
+      fontSize: 13,
+      fontWeight: '700',
+      fill: 0xcfd8dc,
+      stroke: { color: 0x0b0f17, width: 3 },
+    });
     this.popupNormalStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 16,
       fontWeight: '800',
       fill: PALETTE.PLAYER_OUTLINE,
       stroke: { color: 0x0b0f17, width: 3 },
     });
+    this.popupHeavyStyle = new TextStyle({
+      fontFamily: FONT_DISPLAY,
+      fontSize: 21,
+      fontWeight: '900',
+      fill: 0xffb74d,
+      stroke: { color: 0x0b0f17, width: 4 },
+    });
     this.popupCritStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_DISPLAY,
       fontSize: 24,
       fontWeight: '900',
       fill: PALETTE.PLAYER_ACCENT,
       stroke: { color: 0x0b0f17, width: 4 },
     });
     this.popupPlayerHitStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 17,
       fontWeight: '800',
       fill: PALETTE.ENEMY_PRIMARY,
       stroke: { color: 0x0b0f17, width: 3 },
     });
     this.popupHealStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 18,
       fontWeight: '800',
       fill: HAZARD_PALETTE.SUPPLY_APPLE_PRIMARY,
@@ -1325,11 +1799,17 @@ export class ArenaScene {
       this.fightersLayer.addChild(visual.torso);
       this.fightersLayer.addChild(visual.head);
       this.fightersLayer.addChild(visual.rightArm);
+      if (visual.swingTrail !== null) {
+        this.fightersLayer.addChild(visual.swingTrail);
+      }
       if (visual.weapon !== null) {
         this.fightersLayer.addChild(visual.weapon);
       }
       if (visual.overheadMarker !== null) {
         this.fightersLayer.addChild(visual.overheadMarker);
+      }
+      if (visual.hpBar !== null) {
+        this.fightersLayer.addChild(visual.hpBar);
       }
     }
   }
@@ -1360,10 +1840,16 @@ export class ArenaScene {
     this.detachAndDestroyGraphic(v.head);
     this.detachAndDestroyGraphic(v.rightArm);
     if (v.weapon !== null) {
-      this.detachAndDestroyGraphic(v.weapon);
+      this.detachAndDestroyContainer(v.weapon);
+    }
+    if (v.swingTrail !== null) {
+      this.detachAndDestroyGraphic(v.swingTrail);
     }
     if (v.overheadMarker !== null) {
       this.detachAndDestroyGraphic(v.overheadMarker);
+    }
+    if (v.hpBar !== null) {
+      this.detachAndDestroyGraphic(v.hpBar);
     }
   }
 
@@ -1372,6 +1858,13 @@ export class ArenaScene {
       g.parent.removeChild(g);
     }
     g.destroy();
+  }
+
+  private detachAndDestroyContainer(c: Container): void {
+    if (c.parent !== null) {
+      c.parent.removeChild(c);
+    }
+    c.destroy({ children: true });
   }
 
   private applyVisualScale(v: FighterVisual, ratio: number): void {
@@ -1390,7 +1883,39 @@ export class ArenaScene {
     }
   }
 
-  private buildWeaponGraphic(weaponId: WeaponId): Graphics {
+  private buildWeaponVisual(weaponId: WeaponId): {
+    root: Container;
+    tintTarget: Sprite | Graphics;
+  } {
+    const def = STARTER_WEAPONS[weaponId];
+    const tex = this.weaponTextures.get(weaponId);
+    if (tex !== undefined) {
+      const targetLengthPx = def.reachM * PIXELS_PER_METER;
+      const targetWidthPx = def.widthM * PIXELS_PER_METER;
+      const texW = Math.max(1, tex.width);
+      const texH = Math.max(1, tex.height);
+      const scaleX = (targetLengthPx * WEAPON_VISUAL_SCALE) / texW;
+      const scaleY = Math.max(
+        scaleX,
+        (targetWidthPx * WEAPON_VISUAL_SCALE) / texH,
+      );
+
+      const sprite = new Sprite(tex);
+      sprite.anchor.set(WEAPON_GRIP_ANCHOR_X, WEAPON_GRIP_ANCHOR_Y);
+      sprite.rotation = Math.PI * 0.5;
+      sprite.scale.set(scaleX, scaleY);
+      sprite.position.set(0, -WEAPON_PHYSICS_GRIP_OFFSET_RATIO * targetLengthPx);
+
+      const root = new Container();
+      root.addChild(sprite);
+      return { root, tintTarget: sprite };
+    }
+
+    const fallback = this.buildWeaponGraphicFallback(weaponId);
+    return { root: fallback, tintTarget: fallback };
+  }
+
+  private buildWeaponGraphicFallback(weaponId: WeaponId): Graphics {
     const def = STARTER_WEAPONS[weaponId];
     const weapW = def.widthM * PIXELS_PER_METER;
     const weapH = def.reachM * PIXELS_PER_METER;
@@ -1520,21 +2045,27 @@ export class ArenaScene {
         ? ENEMY_ARCHETYPES[fighter.archetype]
         : null;
 
+    const enemyBase = resolveEnemyColors(this.colorblindMode, {
+      primary: archCfg?.primaryColor ?? PALETTE.ENEMY_PRIMARY,
+      accent: archCfg?.accentColor ?? PALETTE.ENEMY_ACCENT,
+      outline: archCfg?.outlineColor ?? PALETTE.ENEMY_OUTLINE,
+    });
+
     const primary = isPlayer2
       ? PALETTE.PLAYER2_PRIMARY
       : isPlayer
         ? PALETTE.PLAYER_PRIMARY
-        : (archCfg?.primaryColor ?? PALETTE.ENEMY_PRIMARY);
+        : enemyBase.primary;
     const accent = isPlayer2
       ? PALETTE.PLAYER2_ACCENT
       : isPlayer
         ? PALETTE.PLAYER_ACCENT
-        : (archCfg?.accentColor ?? PALETTE.ENEMY_ACCENT);
+        : enemyBase.accent;
     const outline = isPlayer2
       ? PALETTE.PLAYER2_OUTLINE
       : isPlayer
         ? PALETTE.PLAYER_OUTLINE
-        : (archCfg?.outlineColor ?? PALETTE.ENEMY_OUTLINE);
+        : enemyBase.outline;
     const strokeW = isPlayer || archCfg?.isBoss ? 3.5 : 3;
     const s = fighter.scale;
 
@@ -1621,15 +2152,47 @@ export class ArenaScene {
         .stroke({ color: armorTrim, width: 2.5 });
     }
 
-    let weapon: Graphics | null = null;
+    this.applyArchetypeSilhouette(
+      isPlayer,
+      archCfg?.id ?? null,
+      { torso, head, leftArm, rightArm, leftLeg, rightLeg },
+      {
+        torsoW,
+        torsoH,
+        headR,
+        armW,
+        armH,
+        legW,
+        legH,
+        s,
+        strokeW,
+        primary,
+        accent,
+        outline,
+      },
+    );
+
+    let weapon: Container | null = null;
+    let weaponTintTarget: Sprite | Graphics | null = null;
+    let swingTrail: Graphics | null = null;
     if (fighter.weaponBody !== null) {
-      weapon = this.buildWeaponGraphic(this.displayedWeaponId);
+      const built = this.buildWeaponVisual(this.displayedWeaponId);
+      weapon = built.root;
+      weaponTintTarget = built.tintTarget;
+      swingTrail = new Graphics();
     }
 
     let overheadMarker: Graphics | null = null;
+    let hpBar: Graphics | null = null;
     if (!isPlayer) {
       const iconKind: OverheadIconKind = archCfg?.overheadIcon ?? 'diamond';
       overheadMarker = this.buildOverheadIcon(iconKind, accent, outline);
+      // Boss HP lives in the top HUD; regular enemies get a compact bar that
+      // only appears once damaged, so the screen stays clean at full HP.
+      if (!archCfg?.isBoss) {
+        hpBar = new Graphics();
+        hpBar.visible = false;
+      }
     }
 
     return {
@@ -1641,8 +2204,256 @@ export class ArenaScene {
       leftLeg,
       rightLeg,
       weapon,
+      weaponTintTarget,
+      weaponId: this.displayedWeaponId,
+      weaponCritFlashSec: 0,
+      swingTrail,
+      trailTipXs: new Float64Array(SWING_TRAIL_CAPACITY),
+      trailTipYs: new Float64Array(SWING_TRAIL_CAPACITY),
+      trailBaseXs: new Float64Array(SWING_TRAIL_CAPACITY),
+      trailBaseYs: new Float64Array(SWING_TRAIL_CAPACITY),
+      trailAges: new Float64Array(SWING_TRAIL_CAPACITY),
+      trailHead: 0,
+      trailCount: 0,
       overheadMarker,
+      hpBar,
+      hpBarRatio: 1,
     };
+  }
+
+  /**
+   * Per-archetype silhouette pass. The ragdoll keeps the same physics bodies,
+   * but each enemy family reads as a different creature at a glance: blob
+   * slimes, winged bats, bandaged mummies, blocky golems and horned dragons.
+   */
+  private applyArchetypeSilhouette(
+    isPlayer: boolean,
+    archetypeId: string | null,
+    parts: {
+      torso: Graphics;
+      head: Graphics;
+      leftArm: Graphics;
+      rightArm: Graphics;
+      leftLeg: Graphics;
+      rightLeg: Graphics;
+    },
+    dims: {
+      torsoW: number;
+      torsoH: number;
+      headR: number;
+      armW: number;
+      armH: number;
+      legW: number;
+      legH: number;
+      s: number;
+      strokeW: number;
+      primary: number;
+      accent: number;
+      outline: number;
+    },
+  ): void {
+    const { torso, head, leftArm, rightArm, leftLeg, rightLeg } = parts;
+    const {
+      torsoW,
+      torsoH,
+      headR,
+      armW,
+      armH,
+      legH,
+      s,
+      strokeW,
+      primary,
+      accent,
+      outline,
+    } = dims;
+    if (isPlayer) {
+      // Knight crest + belt so the player silhouette differs from enemies.
+      head
+        .roundRect(-headR * 0.16, -headR * 1.62, headR * 0.32, headR * 0.6, 2)
+        .fill(accent)
+        .stroke({ color: outline, width: 1.5 });
+      torso
+        .roundRect(-torsoW * 0.5, -torsoH * 0.05, torsoW, torsoH * 0.16, 3)
+        .fill(accent);
+      return;
+    }
+
+    if (archetypeId === 'slime') {
+      // Blob body, no legs, stubby arms, two big eyes.
+      leftLeg.visible = false;
+      rightLeg.visible = false;
+      torso
+        .clear()
+        .roundRect(
+          -torsoW * 0.62,
+          -torsoH * 0.4,
+          torsoW * 1.24,
+          torsoH * 0.98,
+          torsoH * 0.48,
+        )
+        .fill(primary)
+        .stroke({ color: outline, width: strokeW })
+        .ellipse(-torsoW * 0.2, -torsoH * 0.12, torsoW * 0.18, torsoH * 0.12)
+        .fill({ color: 0xffffff, alpha: 0.2 });
+      leftArm
+        .clear()
+        .ellipse(0, 0, armW * 0.95, armH * 0.52)
+        .fill(primary)
+        .stroke({ color: outline, width: strokeW });
+      rightArm
+        .clear()
+        .ellipse(0, 0, armW * 0.95, armH * 0.52)
+        .fill(primary)
+        .stroke({ color: outline, width: strokeW });
+      head
+        .clear()
+        .circle(0, 0, headR * 1.08)
+        .fill(primary)
+        .stroke({ color: outline, width: strokeW })
+        .circle(-headR * 0.34, -headR * 0.08, headR * 0.18)
+        .fill(outline)
+        .circle(headR * 0.34, -headR * 0.08, headR * 0.18)
+        .fill(outline)
+        .circle(-headR * 0.4, -headR * 0.16, headR * 0.06)
+        .fill(0xffffff)
+        .circle(headR * 0.28, -headR * 0.16, headR * 0.06)
+        .fill(0xffffff);
+      return;
+    }
+
+    if (archetypeId === 'bat' || archetypeId === 'boss_dragon') {
+      // Winged silhouette: arms become wings; head grows ears/horns.
+      const isDragon = archetypeId === 'boss_dragon';
+      torso
+        .clear()
+        .roundRect(
+          -torsoW * 0.34,
+          -torsoH * 0.5,
+          torsoW * 0.68,
+          torsoH,
+          5 * s,
+        )
+        .fill(primary)
+        .stroke({ color: outline, width: strokeW });
+      const wingReach = isDragon ? 5.4 : 4.4;
+      const drawWing = (g: Graphics, dir: number): void => {
+        g.clear()
+          .moveTo(0, 0)
+          .quadraticCurveTo(
+            dir * armW * 2.4,
+            -armH * (isDragon ? 2.4 : 1.9),
+            dir * armW * wingReach,
+            -armH * 0.2,
+          )
+          .quadraticCurveTo(
+            dir * armW * 2.8,
+            armH * 0.4,
+            dir * armW * 1.1,
+            armH * 0.55,
+          )
+          .quadraticCurveTo(dir * armW * 0.4, armH * 0.12, 0, 0)
+          .fill(accent)
+          .stroke({ color: outline, width: strokeW });
+      };
+      drawWing(leftArm, -1);
+      drawWing(rightArm, 1);
+      leftLeg
+        .clear()
+        .roundRect(-armW * 0.35, -legH * 0.5, armW * 0.7, legH, 3 * s)
+        .fill(accent)
+        .stroke({ color: outline, width: strokeW });
+      rightLeg
+        .clear()
+        .roundRect(-armW * 0.35, -legH * 0.5, armW * 0.7, legH, 3 * s)
+        .fill(accent)
+        .stroke({ color: outline, width: strokeW });
+      head
+        .moveTo(-headR * 0.78, -headR * 0.5)
+        .lineTo(-headR * 0.44, -headR * (isDragon ? 1.95 : 1.7))
+        .lineTo(-headR * 0.04, -headR * 0.72)
+        .closePath()
+        .fill(primary)
+        .stroke({ color: outline, width: strokeW })
+        .moveTo(headR * 0.78, -headR * 0.5)
+        .lineTo(headR * 0.44, -headR * (isDragon ? 1.95 : 1.7))
+        .lineTo(headR * 0.04, -headR * 0.72)
+        .closePath()
+        .fill(primary)
+        .stroke({ color: outline, width: strokeW })
+        .circle(-headR * 0.28, -headR * 0.02, headR * 0.14)
+        .fill(accent)
+        .circle(headR * 0.28, -headR * 0.02, headR * 0.14)
+        .fill(accent);
+      if (isDragon) {
+        head
+          .moveTo(-headR * 0.2, headR * 0.55)
+          .lineTo(0, headR * 1.25)
+          .lineTo(headR * 0.2, headR * 0.55)
+          .closePath()
+          .fill(accent)
+          .stroke({ color: outline, width: strokeW });
+      }
+      return;
+    }
+
+    if (archetypeId === 'mummy') {
+      // Bandage wraps across torso, head and limbs.
+      const wrap = 0xf5e6c8;
+      for (let i = 0; i < 4; i++) {
+        const y = -torsoH * 0.5 + ((i + 0.5) * torsoH) / 4;
+        torso
+          .rect(-torsoW * 0.5, y - 1.2 * s, torsoW, 2.4 * s)
+          .fill({ color: wrap, alpha: 0.9 });
+      }
+      head
+        .clear()
+        .roundRect(-headR * 0.95, -headR * 1.05, headR * 1.9, headR * 2.1, 6 * s)
+        .fill(wrap)
+        .stroke({ color: outline, width: strokeW })
+        .rect(-headR * 0.6, -headR * 0.28, headR * 0.44, headR * 0.24)
+        .fill(outline)
+        .rect(headR * 0.16, -headR * 0.28, headR * 0.44, headR * 0.24)
+        .fill(outline)
+        .rect(-headR * 0.95, -headR * 0.4, headR * 1.9, 2 * s)
+        .fill({ color: 0xc9b48a, alpha: 0.85 });
+      leftArm
+        .rect(-armW * 0.5, -armH * 0.16, armW, 2 * s)
+        .fill({ color: wrap, alpha: 0.85 });
+      rightArm
+        .rect(-armW * 0.5, -armH * 0.16, armW, 2 * s)
+        .fill({ color: wrap, alpha: 0.85 });
+      return;
+    }
+
+    if (archetypeId === 'golem_small' || archetypeId === 'boss_golem') {
+      // Blocky head + oversized fists; the boss keeps its armour plating.
+      if (archetypeId === 'golem_small') {
+        head
+          .clear()
+          .roundRect(-headR * 0.95, -headR * 0.95, headR * 1.9, headR * 1.9, 5 * s)
+          .fill(primary)
+          .stroke({ color: outline, width: strokeW })
+          .roundRect(
+            -headR * 0.55,
+            -headR * 0.22,
+            headR * 1.1,
+            headR * 0.22,
+            2 * s,
+          )
+          .fill(accent);
+      }
+      const fist = (g: Graphics): void => {
+        g.circle(0, -armH * 0.42, armW * 0.72)
+          .fill(primary)
+          .stroke({ color: outline, width: strokeW })
+          .circle(0, armH * 0.42, armW * 0.72)
+          .fill(primary)
+          .stroke({ color: outline, width: strokeW });
+      };
+      fist(leftArm);
+      fist(rightArm);
+      return;
+    }
   }
 
   private rebuildPlayerWeaponVisual(weaponId: WeaponId): void {
@@ -1653,19 +2464,25 @@ export class ArenaScene {
     }
 
     if (playerVisual.weapon !== null) {
-      this.detachAndDestroyGraphic(playerVisual.weapon);
+      this.detachAndDestroyContainer(playerVisual.weapon);
       playerVisual.weapon = null;
+      playerVisual.weaponTintTarget = null;
     }
 
     if (playerVisual.fighter.weaponBody !== null) {
-      const nextWeapon = this.buildWeaponGraphic(weaponId);
-      nextWeapon.scale.set(this.scaleRatio * this.displayedWeaponScaleMult);
-      playerVisual.weapon = nextWeapon;
+      const built = this.buildWeaponVisual(weaponId);
+      built.root.scale.set(this.scaleRatio * this.displayedWeaponScaleMult);
+      playerVisual.weapon = built.root;
+      playerVisual.weaponTintTarget = built.tintTarget;
+      playerVisual.weaponId = weaponId;
+      playerVisual.weaponCritFlashSec = 0;
+      playerVisual.trailCount = 0;
+      playerVisual.swingTrail?.clear();
       const rightArmIdx = this.fightersLayer.children.indexOf(playerVisual.rightArm);
       if (rightArmIdx >= 0) {
-        this.fightersLayer.addChildAt(nextWeapon, rightArmIdx + 1);
+        this.fightersLayer.addChildAt(built.root, rightArmIdx + 1);
       } else {
-        this.fightersLayer.addChild(nextWeapon);
+        this.fightersLayer.addChild(built.root);
       }
     }
 
@@ -1674,19 +2491,19 @@ export class ArenaScene {
 
   private buildHudTexts(): void {
     const titleStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 18,
       fontWeight: '700',
       fill: PALETTE.PLAYER_OUTLINE,
     });
     const hudStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 14,
       fontWeight: '600',
       fill: 0xcfd8dc,
     });
     const hintStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 13,
       fontWeight: '500',
       fill: PALETTE.PLAYER_ACCENT,
@@ -1704,13 +2521,17 @@ export class ArenaScene {
       style: hudStyle,
     });
     this.fpsText.anchor.set(1, 0);
+    this.fpsText.visible = this.showDebugHud;
 
     this.controlsText = new Text({
-      text: this.isCombatMode
-        ? this.hasSecondPlayer
-          ? STRINGS.CONTROLS_HINT_TWO_PLAYER
-          : STRINGS.CONTROLS_HINT_COMBAT_DESKTOP
-        : STRINGS.CONTROLS_HINT_DESKTOP,
+      text:
+        this.touchDeviceSupported || this.lastDisplayedTouch
+          ? STRINGS.CONTROLS_HINT_MOBILE
+          : this.isCombatMode
+            ? this.hasSecondPlayer
+              ? STRINGS.CONTROLS_HINT_TWO_PLAYER
+              : STRINGS.CONTROLS_HINT_COMBAT_DESKTOP
+            : STRINGS.CONTROLS_HINT_DESKTOP,
       style: hintStyle,
     });
     this.controlsText.anchor.set(0.5, 1);
@@ -1740,7 +2561,7 @@ export class ArenaScene {
     this.muteButtonText = new Text({
       text: initialMuted ? STRINGS.HUD_MUTE_ON : STRINGS.HUD_MUTE_OFF,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_BODY,
         fontSize: 12,
         fontWeight: '700',
         fill: PALETTE.PLAYER_OUTLINE,
@@ -1781,19 +2602,98 @@ export class ArenaScene {
     }
   }
 
+  /**
+   * Event-based SFX with a small per-sound throttle. The simulation can emit
+   * several damage events in one frame during a big swing; without this the
+   * mixer would stack a dozen copies of the same click.
+   */
+  private tryPlaySfx(
+    id: SfxId,
+    minIntervalMs = 0,
+    volumeScale = 1,
+  ): void {
+    if (this.audioController === null || this.audioController.isMuted) {
+      return;
+    }
+    const now = performance.now();
+    const last = this.lastSfxAtMs[id] ?? -Infinity;
+    if (now - last < minIntervalMs) {
+      return;
+    }
+    this.lastSfxAtMs[id] = now;
+    if (volumeScale >= 0.999) {
+      this.audioController.playSfx(id);
+    } else {
+      this.audioController.playSfx(id, {
+        volumeScale: Math.max(0, volumeScale),
+      });
+    }
+  }
+
+  /**
+   * Big centered wave card: "WAVE 3 / 10  WINGS IN THE DARK" plus one line of
+   * Rift flavour. Fades/slides in, holds, then fades out before combat starts.
+   */
+  private showRiftWaveBanner(wave: number, totalWaves: number): void {
+    if (this.waveBannerContainer === undefined) {
+      return;
+    }
+    const titles = STRINGS.RIFT_WAVE_TITLES;
+    const subtitles = STRINGS.RIFT_WAVE_SUBTITLES;
+    const idx = clamp(
+      Math.round(wave) - 1,
+      0,
+      Math.max(0, titles.length - 1),
+    );
+    const title = titles[idx] ?? '';
+    const subtitle = subtitles[idx] ?? '';
+    const compact = this.viewportWidth < 680 || this.viewportHeight < 500;
+
+    this.waveBannerTitle.style.fontSize = compact ? 22 : 30;
+    this.waveBannerTitle.text = `${STRINGS.RIFT_WAVE_TITLE_PREFIX}${wave} / ${totalWaves}  ${title}`;
+    this.waveBannerSubtitle.style.fontSize = compact ? 12 : 13;
+    this.waveBannerSubtitle.text = subtitle;
+
+    const maxW = Math.max(160, Math.min(620, this.viewportWidth - 48));
+    this.waveBannerTitle.scale.set(1);
+    if (this.waveBannerTitle.width > maxW) {
+      this.waveBannerTitle.scale.set(maxW / this.waveBannerTitle.width);
+    }
+    this.waveBannerSubtitle.scale.set(1);
+    if (this.waveBannerSubtitle.width > maxW) {
+      this.waveBannerSubtitle.scale.set(maxW / this.waveBannerSubtitle.width);
+    }
+
+    const contentW = Math.max(
+      this.waveBannerTitle.width,
+      this.waveBannerSubtitle.width,
+    );
+    const bannerH = compact ? 58 : 68;
+    this.waveBannerBg
+      .clear()
+      .roundRect(-contentW * 0.5 - 20, -bannerH * 0.5, contentW + 40, bannerH, 11)
+      .fill({ color: 0x0b0f17, alpha: 0.58 })
+      .stroke({ color: PALETTE.ARENA_BORDER, width: 1.5, alpha: 0.9 });
+
+    this.waveBannerSec = 2.8;
+    this.waveBannerContainer.alpha = 0;
+    this.waveBannerContainer.position.y = this.waveBannerBaseY;
+    this.waveBannerContainer.visible = true;
+  }
+
   private buildCombatHud(): void {
     this.combatHudContainer.visible = this.isCombatMode;
     this.bossHudContainer.visible = false;
     this.overlayContainer.visible = false;
 
     const hudStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 13,
       fontWeight: '600',
       fill: 0xeceff1,
     });
     const pillStyle = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 12,
       fontWeight: '700',
       fill: PALETTE.PLAYER_OUTLINE,
@@ -1807,6 +2707,12 @@ export class ArenaScene {
     this.hpBarFill = new Graphics()
       .roundRect(0, 0, this.hpBarWidthPx - 4, 10, 3)
       .fill(PALETTE.PLAYER_PRIMARY);
+    // Lingering "damage ghost" behind the instant fill: catches the eye after
+    // a hit and eases back to the real HP instead of popping.
+    this.hpBarTrail = new Graphics()
+      .roundRect(0, 0, this.hpBarWidthPx - 4, 10, 3)
+      .fill({ color: 0xffcc80, alpha: 0.9 });
+    this.waveBadgeBg = new Graphics();
     this.hpText = new Text({
       text: `${STRINGS.HUD_HP_LABEL} 100 / 100`,
       style: hudStyle,
@@ -1818,26 +2724,61 @@ export class ArenaScene {
     this.weaponLabelText = new Text({
       text: `${STRINGS.HUD_WEAPON_LABEL} ${STRINGS.WEAPON_KNIGHT_SWORD}`,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_BODY,
         fontSize: 13,
         fontWeight: '600',
         fill: PALETTE.PLAYER_ACCENT,
       }),
     });
+    this.goldText = new Text({
+      text: `${STRINGS.HUD_GOLD_PREFIX} 0`,
+      style: new TextStyle({
+        fontFamily: FONT_BODY,
+        fontSize: 13,
+        fontWeight: '700',
+        fill: PALETTE.PLAYER_ACCENT,
+      }),
+    });
+
+    this.onboardingText = new Text({
+      text: this.isVersusMode
+        ? STRINGS.ONBOARDING_HINT_VERSUS
+        : this.hasSecondPlayer
+          ? STRINGS.ONBOARDING_HINT_COOP
+          : this.touchDeviceSupported || this.lastDisplayedTouch
+            ? STRINGS.ONBOARDING_HINT_TOUCH
+            : STRINGS.ONBOARDING_HINT,
+      style: new TextStyle({
+        fontFamily: FONT_BODY,
+        fontSize: 16,
+        fontWeight: '600',
+        fill: PALETTE.PLAYER_OUTLINE,
+        align: 'center',
+        wordWrap: true,
+        wordWrapWidth: 640,
+        lineHeight: 22,
+      }),
+    });
+    this.onboardingText.anchor.set(0.5, 0.5);
+    this.onboardingText.visible = false;
 
     this.combatHudContainer.addChild(this.hpBarBg);
+    this.combatHudContainer.addChild(this.hpBarTrail);
     this.combatHudContainer.addChild(this.hpBarFill);
     this.combatHudContainer.addChild(this.hpText);
+    this.combatHudContainer.addChild(this.waveBadgeBg);
     this.combatHudContainer.addChild(this.waveStatusText);
     this.combatHudContainer.addChild(this.weaponLabelText);
+    this.combatHudContainer.addChild(this.goldText);
 
     // 3 clickable/tappable weapon selector pills
     for (let i = 0; i < WEAPON_SLOT_ORDER.length; i++) {
       const weaponId = WEAPON_SLOT_ORDER[i];
-      const slot = (i + 1) as 1 | 2 | 3;
+      const slot = (i + 1) as 1 | 2 | 3 | 4 | 5 | 6;
       const container = new Container();
       container.eventMode = 'static';
       container.cursor = 'pointer';
+      container.visible = this.usableWeaponIds.has(weaponId);
 
       const inactiveBg = new Graphics();
       const activeBg = new Graphics();
@@ -1879,7 +2820,7 @@ export class ArenaScene {
     this.waveClearBannerText = new Text({
       text: STRINGS.HUD_WAVE_CLEAR,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_DISPLAY,
         fontSize: 24,
         fontWeight: '800',
         fill: PALETTE.SPARK_COLOR,
@@ -1888,6 +2829,39 @@ export class ArenaScene {
     this.waveClearBannerText.anchor.set(0.5, 0);
     this.waveClearBannerText.visible = false;
     this.combatHudContainer.addChild(this.waveClearBannerText);
+
+    // Week 8 Phase 3: Rift wave storytelling banner (title + one-line flavor).
+    this.waveBannerContainer = new Container();
+    this.waveBannerContainer.visible = false;
+    this.waveBannerContainer.alpha = 0;
+    this.waveBannerBg = new Graphics();
+    this.waveBannerTitle = new Text({
+      text: '',
+      style: new TextStyle({
+        fontFamily: FONT_DISPLAY,
+        fontSize: 30,
+        fontWeight: '900',
+        fill: PALETTE.PLAYER_ACCENT,
+        stroke: { color: 0x0b0f17, width: 5 },
+        letterSpacing: 1,
+      }),
+    });
+    this.waveBannerTitle.anchor.set(0.5, 0.5);
+    this.waveBannerSubtitle = new Text({
+      text: '',
+      style: new TextStyle({
+        fontFamily: FONT_BODY,
+        fontSize: 13,
+        fontWeight: '600',
+        fill: 0xcfd8dc,
+        stroke: { color: 0x0b0f17, width: 3 },
+      }),
+    });
+    this.waveBannerSubtitle.anchor.set(0.5, 0.5);
+    this.waveBannerContainer.addChild(this.waveBannerBg);
+    this.waveBannerContainer.addChild(this.waveBannerTitle);
+    this.waveBannerContainer.addChild(this.waveBannerSubtitle);
+    this.combatHudContainer.addChild(this.waveBannerContainer);
 
     // Week 6: P2 HP bar (only visible when a local second player exists)
     this.p2HpBarBg = new Graphics()
@@ -1912,7 +2886,7 @@ export class ArenaScene {
     this.duelScoreText = new Text({
       text: `${STRINGS.DUEL_P1} 0 - 0 ${STRINGS.DUEL_P2}`,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_BODY,
         fontSize: 18,
         fontWeight: '800',
         fill: PALETTE.PLAYER2_PRIMARY,
@@ -1923,7 +2897,7 @@ export class ArenaScene {
     this.duelBannerText = new Text({
       text: '',
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_DISPLAY,
         fontSize: 30,
         fontWeight: '800',
         fill: PALETTE.PLAYER2_PRIMARY,
@@ -1941,7 +2915,7 @@ export class ArenaScene {
     this.bossNameText = new Text({
       text: STRINGS.BOSS_GOLEM,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_BODY,
         fontSize: 15,
         fontWeight: '700',
         fill: PALETTE.ENEMY_OUTLINE,
@@ -1967,7 +2941,7 @@ export class ArenaScene {
     this.overlayTitleText = new Text({
       text: STRINGS.OVERLAY_VICTORY_TITLE,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_DISPLAY,
         fontSize: 30,
         fontWeight: '800',
         fill: PALETTE.PLAYER_ACCENT,
@@ -1978,7 +2952,7 @@ export class ArenaScene {
     this.overlayStatsText = new Text({
       text: `${STRINGS.OVERLAY_WAVE_REACHED}: 1 / 10\n${STRINGS.OVERLAY_DEFEATED}: 0`,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_BODY,
         fontSize: 16,
         fontWeight: '600',
         fill: PALETTE.PLAYER_OUTLINE,
@@ -1991,7 +2965,7 @@ export class ArenaScene {
     this.overlayHintText = new Text({
       text: STRINGS.OVERLAY_RESTART_HINT,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+        fontFamily: FONT_BODY,
         fontSize: 13,
         fontWeight: '500',
         fill: 0xcfd8dc,
@@ -2003,15 +2977,15 @@ export class ArenaScene {
     this.restartButtonContainer.eventMode = 'static';
     this.restartButtonContainer.cursor = 'pointer';
     this.restartButtonBg = new Graphics()
-      .roundRect(-84, -24, 168, 48, 8)
+      .roundRect(-72, -22, 144, 44, 8)
       .fill(PALETTE.PLAYER_PRIMARY)
       .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 2.5 });
-    this.restartButtonContainer.hitArea = new Rectangle(-84, -24, 168, 48);
+    this.restartButtonContainer.hitArea = new Rectangle(-72, -22, 144, 44);
     this.restartButtonText = new Text({
       text: STRINGS.OVERLAY_RESTART_BUTTON,
       style: new TextStyle({
-        fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
-        fontSize: 16,
+        fontFamily: FONT_BODY,
+        fontSize: 15,
         fontWeight: '800',
         fill: PALETTE.ARENA_BG,
       }),
@@ -2028,13 +3002,135 @@ export class ArenaScene {
     this.restartButtonContainer.addChild(this.restartButtonBg);
     this.restartButtonContainer.addChild(this.restartButtonText);
 
+    // Week 8: open the meta shop / accessibility panel from the game-over card.
+    this.shopButtonContainer = new Container();
+    this.shopButtonContainer.eventMode = 'static';
+    this.shopButtonContainer.cursor = 'pointer';
+    this.shopButtonBg = new Graphics()
+      .roundRect(-72, -22, 144, 44, 8)
+      .fill(PALETTE.ARENA_SURFACE)
+      .stroke({ color: PALETTE.PLAYER_ACCENT, width: 2.5 });
+    this.shopButtonContainer.hitArea = new Rectangle(-72, -22, 144, 44);
+    this.shopButtonText = new Text({
+      text: STRINGS.OVERLAY_SHOP_BUTTON,
+      style: new TextStyle({
+        fontFamily: FONT_BODY,
+        fontSize: 14,
+        fontWeight: '800',
+        fill: PALETTE.PLAYER_ACCENT,
+      }),
+    });
+    this.shopButtonText.anchor.set(0.5, 0.5);
+    this.shopButtonContainer.on('pointerdown', () => {
+      if (this._draftModal.visible) {
+        return;
+      }
+      this.handleFirstGesture();
+      this.audioController?.playSfx('ui_click');
+      this.onOpenShop?.();
+    });
+    this.shopButtonContainer.addChild(this.shopButtonBg);
+    this.shopButtonContainer.addChild(this.shopButtonText);
+
+    this.settingsButtonContainer = new Container();
+    this.settingsButtonContainer.eventMode = 'static';
+    this.settingsButtonContainer.cursor = 'pointer';
+    this.settingsButtonBg = new Graphics()
+      .roundRect(-90, -19, 180, 38, 8)
+      .fill(PALETTE.ARENA_SURFACE)
+      .stroke({ color: PALETTE.ARENA_BORDER, width: 2 });
+    this.settingsButtonContainer.hitArea = new Rectangle(-90, -19, 180, 38);
+    this.settingsButtonText = new Text({
+      text: STRINGS.OVERLAY_SETTINGS_BUTTON,
+      style: new TextStyle({
+        fontFamily: FONT_BODY,
+        fontSize: 13,
+        fontWeight: '700',
+        fill: PALETTE.PLAYER_OUTLINE,
+      }),
+    });
+    this.settingsButtonText.anchor.set(0.5, 0.5);
+    this.settingsButtonContainer.on('pointerdown', () => {
+      if (this._draftModal.visible) {
+        return;
+      }
+      this.handleFirstGesture();
+      this.audioController?.playSfx('ui_click');
+      this.onOpenSettings?.();
+    });
+    this.settingsButtonContainer.addChild(this.settingsButtonBg);
+    this.settingsButtonContainer.addChild(this.settingsButtonText);
+
+    const panelTex = this.uiTextures.get('panel_frame');
+    if (panelTex !== undefined) {
+      this.overlayNineSlice = new NineSliceSprite({
+        texture: panelTex,
+        leftWidth: 48,
+        topHeight: 48,
+        rightWidth: 48,
+        bottomHeight: 48,
+      });
+    }
+
+    const btnPrimaryTex = this.uiTextures.get('btn_primary');
+    if (btnPrimaryTex !== undefined) {
+      this.restartBtnNineSlice = new NineSliceSprite({
+        texture: btnPrimaryTex,
+        leftWidth: 24,
+        topHeight: 24,
+        rightWidth: 24,
+        bottomHeight: 24,
+      });
+      this.restartBtnNineSlice.anchor.set(0.5, 0.5);
+      this.restartBtnNineSlice.width = 144;
+      this.restartBtnNineSlice.height = 44;
+      this.restartButtonBg.clear();
+      this.restartButtonText.style.fill = 0x0f141e;
+      this.restartButtonContainer.addChildAt(this.restartBtnNineSlice, 0);
+    }
+
+    const btnSecondaryTex = this.uiTextures.get('btn_secondary') ?? btnPrimaryTex;
+    if (btnSecondaryTex !== undefined) {
+      this.shopBtnNineSlice = new NineSliceSprite({
+        texture: btnSecondaryTex,
+        leftWidth: 24,
+        topHeight: 24,
+        rightWidth: 24,
+        bottomHeight: 24,
+      });
+      this.shopBtnNineSlice.anchor.set(0.5, 0.5);
+      this.shopBtnNineSlice.width = 144;
+      this.shopBtnNineSlice.height = 44;
+      this.shopButtonBg.clear();
+      this.shopButtonContainer.addChildAt(this.shopBtnNineSlice, 0);
+
+      this.settingsBtnNineSlice = new NineSliceSprite({
+        texture: btnSecondaryTex,
+        leftWidth: 24,
+        topHeight: 24,
+        rightWidth: 24,
+        bottomHeight: 24,
+      });
+      this.settingsBtnNineSlice.anchor.set(0.5, 0.5);
+      this.settingsBtnNineSlice.width = 180;
+      this.settingsBtnNineSlice.height = 38;
+      this.settingsButtonBg.clear();
+      this.settingsButtonContainer.addChildAt(this.settingsBtnNineSlice, 0);
+    }
+
     this.overlayContainer.addChild(this.overlayBackdrop);
     this.overlayContainer.addChild(this.overlayPanel);
+    if (this.overlayNineSlice !== null) {
+      this.overlayContainer.addChild(this.overlayNineSlice);
+    }
     this.overlayContainer.addChild(this.overlayTitleText);
     this.overlayContainer.addChild(this.overlayStatsText);
     this.overlayContainer.addChild(this.overlayHintText);
     this.overlayContainer.addChild(this.restartButtonContainer);
+    this.overlayContainer.addChild(this.shopButtonContainer);
+    this.overlayContainer.addChild(this.settingsButtonContainer);
 
+    this.uiLayer.addChild(this.onboardingText);
     this.uiLayer.addChild(this.combatHudContainer);
     this.uiLayer.addChild(this.bossHudContainer);
     this.uiLayer.addChild(this.overlayContainer);
@@ -2064,8 +3160,8 @@ export class ArenaScene {
       this.scalePxPerMeter,
     );
 
-    this.arenaGraphics.position.set(this.offsetX, this.offsetY);
-    this.arenaGraphics.scale.set(this.scaleRatio);
+    this.arenaLayer.position.set(this.offsetX, this.offsetY);
+    this.arenaLayer.scale.set(this.scaleRatio);
 
     this.hazardLayer.position.set(this.offsetX, this.offsetY);
     this.hazardLayer.scale.set(this.scaleRatio);
@@ -2117,10 +3213,14 @@ export class ArenaScene {
   private layoutMuteButton(padX: number, padY: number): void {
     const isCompact = this.viewportWidth < 680;
     const isMobileTouch = isCompact || this.lastDisplayedTouch;
+    const isShortMobile =
+      isMobileTouch &&
+      this.viewportHeight < 500 &&
+      this.viewportWidth > this.viewportHeight;
     const muteW = isCompact ? 112 : 124;
-    const muteH = isMobileTouch ? 48 : 30;
+    const muteH = isShortMobile ? 34 : isMobileTouch ? 48 : 30;
     const muteX = this.viewportWidth - padX - muteW;
-    const muteY = padY + 24;
+    const muteY = isShortMobile ? padY : padY + 24;
 
     if (
       muteW !== this.muteButtonWidthPx ||
@@ -2177,6 +3277,10 @@ export class ArenaScene {
 
     const isCompact = this.viewportWidth < 680;
     const isMobileTouch = isCompact || this.lastDisplayedTouch;
+    const isShortMobile =
+      isMobileTouch &&
+      this.viewportHeight < 500 &&
+      this.viewportWidth > this.viewportHeight;
 
     // HP Bar (leave clear horizontal room on narrow portrait for top-right Mute button)
     const nextHpBarW = isCompact
@@ -2193,10 +3297,16 @@ export class ArenaScene {
         .clear()
         .roundRect(0, 0, nextHpBarW - 4, 10, 3)
         .fill(PALETTE.PLAYER_PRIMARY);
+      this.hpBarTrail
+        .clear()
+        .roundRect(0, 0, nextHpBarW - 4, 10, 3)
+        .fill({ color: 0xffcc80, alpha: 0.9 });
     }
 
-    const hpBarY = padY + 26;
+    const hpBarY = isShortMobile ? padY + 24 : padY + 26;
     this.hpBarBg.position.set(padX, hpBarY);
+    this.hpBarTrail.position.set(padX + 2, hpBarY + 2);
+    this.hpBarTrail.scale.x = this.displayedHpTrailRatio;
     this.hpBarFill.position.set(padX + 2, hpBarY + 2);
     this.hpText.position.set(padX + this.hpBarWidthPx + 8, hpBarY - 1);
 
@@ -2219,24 +3329,95 @@ export class ArenaScene {
     this.p2HpBarFill.visible = this.hasSecondPlayer;
     this.p2HpText.visible = this.hasSecondPlayer;
 
-    this.waveStatusText.position.set(padX, hpBarY + 20 + stackedHpOffset);
-    this.weaponLabelText.position.set(padX, hpBarY + 42 + stackedHpOffset);
+    this.waveStatusText.position.set(
+      padX,
+      isShortMobile ? padY + 44 + stackedHpOffset : hpBarY + 20 + stackedHpOffset,
+    );
+    const waveBadgeW = Math.max(84, this.waveStatusText.width + 18);
+    const waveBadgeH = this.waveStatusText.height + 8;
+    this.waveBadgeBg
+      .clear()
+      .roundRect(-9, -4, waveBadgeW, waveBadgeH, 9)
+      .fill({ color: PALETTE.ARENA_SURFACE, alpha: 0.86 })
+      .stroke({ color: PALETTE.ARENA_BORDER, width: 1.5 });
+    this.waveBadgeBg.position.copyFrom(this.waveStatusText.position);
+    this.weaponLabelText.visible = !isShortMobile;
+    this.weaponLabelText.position.set(
+      padX,
+      hpBarY + 42 + stackedHpOffset,
+    );
+    this.goldText.position.set(
+      isShortMobile
+        ? Math.max(padX + 150, padX + this.waveStatusText.width + 14)
+        : padX,
+      isShortMobile ? padY + 44 + stackedHpOffset : hpBarY + 62 + stackedHpOffset,
+    );
 
-    // 3 weapon selector pills (>= 48px height touch target on mobile)
-    const pillsTopY = hpBarY + 64 + stackedHpOffset;
+    // Weapon selector pills in rows of 3 (>= 48px height on touch)
+    const pillsTopY = isShortMobile
+      ? -1 // recomputed below once the visible row count is known
+      : hpBarY + 84 + stackedHpOffset;
     const pillGap = isCompact ? 6 : 8;
+    const pillColumns = 3;
     const availableW = Math.max(180, this.viewportWidth - padX * 2);
-    const pillW = isCompact
-      ? Math.floor((availableW - pillGap * 2) / 3)
+    let pillW = isCompact
+      ? Math.floor((availableW - pillGap * (pillColumns - 1)) / pillColumns)
       : 144;
+    // Short landscape phones put the dock on the bottom band, which is also
+    // where ATTACK/JUMP sit on the right. Reserve that corner so the pills
+    // never land under a touch button.
+    const touchButtonsReserved =
+      (this.touchDeviceSupported || this.lastDisplayedTouch) &&
+      !this.hasSecondPlayer;
+    if (isShortMobile) {
+      const dockRight = touchButtonsReserved
+        ? this.viewportWidth - 18 - this.touchButtonRadiusPx * 2 - 12
+        : this.viewportWidth - padX;
+      const dockWidth = Math.max(120, dockRight - padX);
+      pillW = Math.max(
+        84,
+        Math.floor((dockWidth - pillGap * (pillColumns - 1)) / pillColumns),
+      );
+    }
     const pillH = isMobileTouch ? 48 : 36;
 
+    let visiblePillCount = 0;
+    for (let i = 0; i < this.weaponPills.length; i++) {
+      if (this.weaponPills[i].container.visible) {
+        visiblePillCount += 1;
+      }
+    }
+
+    const pillRows = Math.max(
+      1,
+      Math.ceil(Math.max(1, visiblePillCount) / pillColumns),
+    );
+    // On short landscape phones the top-left HUD would cover half the screen,
+    // so the weapon dock moves to the free bottom-center band instead.
+    const pillsTopYResolved = isShortMobile
+      ? this.viewportHeight -
+        padY -
+        pillRows * pillH -
+        Math.max(0, pillRows - 1) * pillGap
+      : pillsTopY;
+    const pillsLeftX = padX;
+
+    let visibleIndex = 0;
     for (let i = 0; i < this.weaponPills.length; i++) {
       const pill = this.weaponPills[i];
-      const px = padX + i * (pillW + pillGap);
+      if (!pill.container.visible) {
+        const hit = this.weaponPillHitRects[i];
+        hit.width = 0;
+        hit.height = 0;
+        continue;
+      }
+      const col = visibleIndex % pillColumns;
+      const row = Math.floor(visibleIndex / pillColumns);
+      const px = pillsLeftX + col * (pillW + pillGap);
+      const py = pillsTopYResolved + row * (pillH + pillGap);
       const def = STARTER_WEAPONS[pill.weaponId];
 
-      pill.container.position.set(px, pillsTopY);
+      pill.container.position.set(px, py);
       pill.container.hitArea = new Rectangle(0, 0, pillW, pillH);
 
       pill.inactiveBg
@@ -2260,10 +3441,15 @@ export class ArenaScene {
 
       const hit = this.weaponPillHitRects[i];
       hit.x = px;
-      hit.y = pillsTopY;
+      hit.y = py;
       hit.width = pillW;
       hit.height = pillH;
+      visibleIndex += 1;
     }
+
+    const pillsBottomY = isShortMobile
+      ? padY + 58 + stackedHpOffset
+      : pillsTopY + pillRows * pillH + Math.max(0, pillRows - 1) * pillGap;
 
     // Boss HP Bar (top-center on wide, below pills on narrow)
     const nextBossW = clamp(this.viewportWidth - padX * 2, 180, 300);
@@ -2280,7 +3466,7 @@ export class ArenaScene {
         .fill(PALETTE.ENEMY_PRIMARY);
     }
 
-    const bossTopY = isCompact ? pillsTopY + pillH + 14 : padY;
+    const bossTopY = isCompact ? pillsBottomY + 14 : padY;
     const bossCenterX = this.viewportWidth * 0.5;
     this.bossNameText.position.set(bossCenterX, bossTopY);
     this.bossBarBg.position.set(
@@ -2294,13 +3480,29 @@ export class ArenaScene {
 
     this.waveClearBannerText.position.set(
       bossCenterX,
-      isCompact ? pillsTopY + pillH + 18 : padY + 42,
+      isCompact ? pillsBottomY + 18 : padY + 42,
     );
+
+    // Rift wave banner sits below the top HUD on every aspect ratio. The floor
+    // is derived from the real HUD bottom so the card never kisses the wave
+    // badge on short landscape phones, where the weapon dock moved to the
+    // bottom band and pillsBottomY is only a nominal value.
+    const hudBottomEstimate = isShortMobile
+      ? padY + 62 + stackedHpOffset
+      : pillsBottomY + 10;
+    const bannerHalfHeight = isShortMobile ? 32 : 38;
+    this.waveBannerBaseY = Math.max(
+      hudBottomEstimate + bannerHalfHeight + 6,
+      this.viewportHeight * 0.24,
+    );
+    this.waveBannerContainer.position.set(bossCenterX, this.waveBannerBaseY);
+    this.waveBannerTitle.position.set(0, isShortMobile ? -7 : -9);
+    this.waveBannerSubtitle.position.set(0, isShortMobile ? 20 : 24);
 
     // Versus scoreboard stays top-center; the round banner sits mid-screen.
     this.duelScoreText.position.set(
       bossCenterX,
-      isCompact ? pillsTopY + pillH + 16 : padY,
+      isCompact ? pillsBottomY + 16 : padY,
     );
     this.duelBannerText.position.set(
       bossCenterX,
@@ -2317,34 +3519,93 @@ export class ArenaScene {
       .rect(0, 0, this.viewportWidth, this.viewportHeight)
       .fill({ color: 0x0b0f17, alpha: 0.72 });
 
-    const panelW = Math.min(360, this.viewportWidth - 32);
-    const panelH = 240;
+    const panelW = Math.min(380, this.viewportWidth - 32);
+    const panelH = 300;
     const panelX = (this.viewportWidth - panelW) * 0.5;
     const panelY = (this.viewportHeight - panelH) * 0.5;
 
-    this.overlayPanel
-      .clear()
-      .roundRect(panelX, panelY, panelW, panelH, 12)
-      .fill(PALETTE.ARENA_BG)
-      .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 2.5 });
+    if (this.overlayNineSlice !== null) {
+      this.overlayNineSlice.position.set(panelX, panelY);
+      this.overlayNineSlice.width = panelW;
+      this.overlayNineSlice.height = panelH;
+      this.overlayPanel.clear();
+    } else {
+      this.overlayPanel
+        .clear()
+        .roundRect(panelX, panelY, panelW, panelH, 12)
+        .fill(PALETTE.ARENA_BG)
+        .stroke({ color: PALETTE.PLAYER_OUTLINE, width: 2.5 });
+    }
 
-    this.overlayTitleText.position.set(this.viewportWidth * 0.5, panelY + 20);
-    this.overlayStatsText.position.set(this.viewportWidth * 0.5, panelY + 68);
-    this.overlayHintText.position.set(this.viewportWidth * 0.5, panelY + 130);
+    this.overlayTitleText.position.set(this.viewportWidth * 0.5, panelY + 18);
+    this.overlayStatsText.position.set(this.viewportWidth * 0.5, panelY + 58);
+    this.overlayHintText.position.set(this.viewportWidth * 0.5, panelY + 126);
 
     const btnCenterX = this.viewportWidth * 0.5;
-    const btnCenterY = panelY + 188;
-    this.restartButtonContainer.position.set(btnCenterX, btnCenterY);
-    this.restartButtonHitRect.x = btnCenterX - 84;
-    this.restartButtonHitRect.y = btnCenterY - 24;
-    this.restartButtonHitRect.width = 168;
-    this.restartButtonHitRect.height = 48;
+    const rowY = panelY + 168;
+    const shopVisible =
+      this.isCombatMode && !this.isVersusMode && !this.isWave10Stress;
+    const restartX = shopVisible ? btnCenterX - 76 : btnCenterX;
+    this.restartButtonContainer.position.set(restartX, rowY);
+    this.shopButtonContainer.position.set(btnCenterX + 76, rowY);
+    this.settingsButtonContainer.position.set(btnCenterX, rowY + 58);
+
+    this.restartButtonHitRect.x = restartX - 72;
+    this.restartButtonHitRect.y = rowY - 22;
+    this.restartButtonHitRect.width = 144;
+    this.restartButtonHitRect.height = 44;
+    this.shopButtonHitRect.x = btnCenterX + 76 - 72;
+    this.shopButtonHitRect.y = rowY - 22;
+    this.shopButtonHitRect.width = 144;
+    this.shopButtonHitRect.height = 44;
+    this.settingsButtonHitRect.x = btnCenterX - 90;
+    this.settingsButtonHitRect.y = rowY + 58 - 19;
+    this.settingsButtonHitRect.width = 180;
+    this.settingsButtonHitRect.height = 38;
+
+    // On short landscape phones the top HUD reaches ~100px down, so a 24%
+    // anchor would draw the hint on top of HP/Wave/Weapon/Gold. Push it toward
+    // the middle of the free play area instead.
+    const onboardingY =
+      this.viewportHeight < 520
+        ? this.viewportHeight * 0.46
+        : this.viewportHeight * 0.24;
+    this.onboardingText.position.set(this.viewportWidth * 0.5, onboardingY);
+    this.onboardingText.style.wordWrapWidth = Math.min(
+      640,
+      Math.max(240, this.viewportWidth - 48),
+    );
   }
 
   private layoutBottomHudTexts(padX = 16, padY = 12): void {
     const maxHudWidth = Math.max(1, this.viewportWidth - padX * 2);
     const portraitScale =
       this.viewportWidth < 460 ? this.viewportWidth / 460 : 1;
+    const isShortMobile =
+      (this.touchDeviceSupported || this.lastDisplayedTouch) &&
+      this.viewportHeight < 500 &&
+      this.viewportWidth > this.viewportHeight;
+
+    // On short landscape the weapon dock owns the bottom band, so the hint
+    // line is dropped (the onboarding hint teaches controls and the touch
+    // buttons are labelled) and the pre-unlock audio prompt moves under the
+    // top-right mute button instead of sitting on the dock.
+    if (isShortMobile) {
+      this.controlsText.visible = false;
+      this.controlsText.scale.set(1);
+      this.audioPromptText.scale.set(1);
+      if (this.audioPromptText.width > this.viewportWidth * 0.5) {
+        this.audioPromptText.scale.set(
+          (this.viewportWidth * 0.5) / this.audioPromptText.width,
+        );
+      }
+      this.audioPromptText.position.set(
+        this.viewportWidth - padX,
+        padY + this.muteButtonHeightPx + 16,
+      );
+      return;
+    }
+    this.controlsText.visible = true;
 
     this.controlsText.scale.set(1);
     const controlsNaturalW = this.controlsText.width;
@@ -2377,6 +3638,9 @@ export class ArenaScene {
     this.vfxElapsedSec = 0;
     this.displayedWeaponScaleMult = 1;
     this.worldContainer.position.set(0, 0);
+    this.onboardingShown = false;
+    this.onboardingHideAtMs = 0;
+    this.onboardingText.visible = false;
 
     this._draftModal.hide();
 
@@ -2397,6 +3661,11 @@ export class ArenaScene {
     this.activeParticles.length = 0;
     this.particlePool?.releaseAll();
 
+    this.activeVfxAnims.length = 0;
+    this.vfxAnimPool?.releaseAll();
+    this.lastPlayerAirJumps = 0;
+    this.lastPlayerGrounded = true;
+
     this.activeDebris.length = 0;
     this.debrisPool?.releaseAll();
 
@@ -2416,6 +3685,12 @@ export class ArenaScene {
         if (v.weapon !== null && v.fighter.isPlayer) {
           v.weapon.scale.set(this.scaleRatio);
         }
+        v.weaponCritFlashSec = 0;
+        if (v.weaponTintTarget !== null) {
+          v.weaponTintTarget.tint = 0xffffff;
+        }
+        v.trailCount = 0;
+        v.swingTrail?.clear();
         if (v.overheadMarker !== null) {
           v.overheadMarker.visible = true;
         }
@@ -2445,6 +3720,10 @@ export class ArenaScene {
 
     this.lastDisplayedKnocks = -1;
     this.lastDisplayedHp = -1;
+    this.displayedHpTrailRatio = 1;
+    this.lastHudFrameMs = 0;
+    this.goldPopSec = 0;
+    this.lastSeenGold = -1;
     this.lastDisplayedMaxHp = -1;
     this.lastDisplayedWave = -1;
     this.lastDisplayedEnemiesLeft = -1;
@@ -2453,6 +3732,12 @@ export class ArenaScene {
     this.lastDisplayedTotalKilled = -1;
     this.lastDisplayedBossKey = '';
     this.lastHudUpdateMs = -HUD_UPDATE_INTERVAL_MS;
+    this.waveBannerSec = 0;
+    if (this.waveBannerContainer !== undefined) {
+      this.waveBannerContainer.visible = false;
+      this.waveBannerContainer.alpha = 0;
+    }
+    this.lastSfxAtMs = {};
   }
 
   private setFighterVisualAlpha(v: FighterVisual, alpha: number): void {
@@ -2548,7 +3833,26 @@ export class ArenaScene {
 
       if (v.weapon !== null && f.weaponBody !== null) {
         this.syncBodyGraphic(f.weaponBody, v.weapon);
+        if (v.weaponCritFlashSec > 0) {
+          v.weaponCritFlashSec = Math.max(0, v.weaponCritFlashSec - dtSec);
+        }
+        const weaponMult = f.isPlayer ? this.displayedWeaponScaleMult : 1;
+        const flashFrac =
+          v.weaponCritFlashSec > 0
+            ? v.weaponCritFlashSec / CRIT_WEAPON_FLASH_SEC
+            : 0;
+        const flashScale = 1 + 0.14 * flashFrac;
+        v.weapon.scale.set(this.scaleRatio * weaponMult * flashScale);
+        if (v.weaponTintTarget !== null) {
+          v.weaponTintTarget.tint =
+            flashFrac > 0
+              ? v.weaponId === 'laser_sword'
+                ? 0x80ffff
+                : 0xfff59d
+              : 0xffffff;
+        }
       }
+      this.updateWeaponSwingTrail(v, f, dtSec);
 
       if (f.dead) {
         const fadeFrac = clamp(f.deathTimerSec / CORPSE_DESPAWN_SEC, 0, 1);
@@ -2564,7 +3868,7 @@ export class ArenaScene {
         const aliveAlpha =
           f.isPlayer && f.invulnTimerSec > 0
             ? Math.floor(f.invulnTimerSec * 20) % 2 === 0
-              ? 0.55
+              ? 0.4
               : 1
             : 1;
         this.setFighterVisualAlpha(v, aliveAlpha);
@@ -2579,6 +3883,50 @@ export class ArenaScene {
           this.setFighterVisualTint(v, flashOn ? 0xffd54f : 0xff7043);
         } else {
           this.setFighterVisualTint(v, 0xffffff);
+        }
+
+        if (v.hpBar !== null) {
+          const maxHp = f.maxHp > 0 ? f.maxHp : 1;
+          const hpRatio = clamp(f.hp / maxHp, 0, 1);
+          // Only damaged regular enemies show a bar; full-HP enemies stay clean.
+          v.hpBar.visible = hpRatio < 0.995;
+          if (v.hpBar.visible) {
+            const barW = Math.max(28, 34 * f.scale * this.scaleRatio);
+            const barH = Math.max(4, 4.5 * this.scaleRatio);
+            if (Math.abs(hpRatio - v.hpBarRatio) > 0.005) {
+              v.hpBarRatio = hpRatio;
+              v.hpBar
+                .clear()
+                .roundRect(-barW * 0.5 - 1, -1, barW + 2, barH + 2, 2)
+                .fill({ color: 0x0b0e14, alpha: 0.85 })
+                .roundRect(-barW * 0.5, 0, barW, barH, 1.5)
+                .fill({ color: 0x141923, alpha: 0.9 })
+                .roundRect(
+                  -barW * 0.5,
+                  0,
+                  barW * hpRatio,
+                  barH,
+                  1.5,
+                )
+                .fill(
+                  hpRatio > 0.5
+                    ? 0x76ff03
+                    : hpRatio > 0.25
+                      ? 0xffd54f
+                      : 0xff8a65,
+                );
+            }
+            const headPos = b.head.getPosition();
+            v.hpBar.position.set(
+              this.offsetX + headPos.x * this.scalePxPerMeter,
+              this.offsetY +
+                (ARENA_HEIGHT_M - headPos.y) * this.scalePxPerMeter -
+                42 * f.scale * this.scaleRatio,
+            );
+          } else {
+            // Force a redraw the next time this enemy takes damage.
+            v.hpBarRatio = -1;
+          }
         }
 
         if (v.overheadMarker !== null) {
@@ -2614,7 +3962,22 @@ export class ArenaScene {
         this.processCombatVfx(combatState);
       }
 
+      this.updateBarrelAnimations(physics);
       this.updateBouncePadAnimations(dtSec);
+
+      // Extra Jump air-puff detection (smoke_poof_sheet under feet)
+      const p = physics.player;
+      if (
+        !p.dead &&
+        !p.grounded &&
+        !this.lastPlayerGrounded &&
+        p.airJumpsRemaining < this.lastPlayerAirJumps
+      ) {
+        const tPos = p.bodies.torso.getPosition();
+        this.spawnVfxAnim('smoke_poof_sheet', tPos.x, tPos.y - 0.72, 84, 0, 0xe0f7fa);
+      }
+      this.lastPlayerAirJumps = p.airJumpsRemaining;
+      this.lastPlayerGrounded = p.grounded;
     }
 
     // Spawn PEGI 12 electric sparks, smoke, armor shards & velocity-scaled shake for impacts
@@ -2628,6 +3991,26 @@ export class ArenaScene {
         MAX_SHAKE_PX,
         this.shakeIntensityPx + impactShake,
       );
+
+      this.spawnVfxAnim(
+        'hit_spark_sheet',
+        ev.worldX,
+        ev.worldY,
+        ev.isCrit ? 132 : 90,
+        (i * 1.15 + this.vfxElapsedSec * 3.1) % (Math.PI * 2),
+        ev.isCrit ? 0xfff59d : 0xffffff,
+      );
+
+      if (
+        this.displayedWeaponId === 'grenade_launcher' &&
+        (ev.isCrit || ev.intensity >= 0.75)
+      ) {
+        this.spawnVfxAnim('explosion_sheet', ev.worldX, ev.worldY, 130);
+      } else if (ev.isCrit) {
+        const pPos = physics.player.bodies.torso.getPosition();
+        const slashRot = -Math.atan2(ev.worldY - pPos.y, ev.worldX - pPos.x);
+        this.spawnVfxAnim('slash_arc_sheet', ev.worldX, ev.worldY, 120, slashRot);
+      }
 
       this.spawnBurstVfx(
         ev.worldX,
@@ -2650,6 +4033,7 @@ export class ArenaScene {
       }
 
       if (ev.isCrit) {
+        this.triggerWeaponCritFlash(ev.targetFighterId, ev.worldX, ev.worldY);
         this.spawnDebrisBurst(
           ev.worldX,
           ev.worldY,
@@ -2735,6 +4119,7 @@ export class ArenaScene {
     for (let i = 0; i < combatState.hazardEventCount; i++) {
       const ev = combatState.hazardEvents[i];
       if (ev.kind === 'barrel_explode') {
+        this.spawnVfxAnim('explosion_sheet', ev.worldX, ev.worldY, 178);
         this.spawnBurstVfx(
           ev.worldX,
           ev.worldY,
@@ -2752,6 +4137,7 @@ export class ArenaScene {
           HAZARD_PALETTE.BARREL_PRIMARY,
         );
       } else if (ev.kind === 'shockwave_blast') {
+        this.spawnVfxAnim('explosion_sheet', ev.worldX, ev.worldY, 170, 0, 0x80f0ff);
         this.spawnBurstVfx(
           ev.worldX,
           ev.worldY,
@@ -2769,6 +4155,7 @@ export class ArenaScene {
           PALETTE.PLAYER_PRIMARY,
         );
       } else if (ev.kind === 'spike_kill') {
+        this.spawnVfxAnim('hit_spark_sheet', ev.worldX, ev.worldY, 108, 0, 0xffab40);
         this.spawnBurstVfx(
           ev.worldX,
           ev.worldY,
@@ -2783,6 +4170,7 @@ export class ArenaScene {
             this.bouncePadFlashSec[b] = BOUNCE_PAD_COOLDOWN_SEC;
           }
         }
+        this.spawnVfxAnim('smoke_poof_sheet', ev.worldX, ev.worldY + 0.12, 82, 0, 0xe0f7fa);
         this.spawnBurstVfx(
           ev.worldX,
           ev.worldY,
@@ -2797,6 +4185,7 @@ export class ArenaScene {
     for (let i = 0; i < combatState.supplyEventCount; i++) {
       const ev = combatState.supplyEvents[i];
       if (ev.kind === 'heal_pickup') {
+        this.spawnVfxAnim('heal_pickup_sheet', ev.worldX, ev.worldY, 130);
         this.spawnBurstVfx(
           ev.worldX,
           ev.worldY,
@@ -2848,6 +4237,9 @@ export class ArenaScene {
     if (damageEvents !== undefined) {
       for (let i = 0; i < damageCount; i++) {
         const dv = damageEvents[i];
+        if (dv.isPlayerTarget) {
+          this.tryPlaySfx('player_hurt', 260);
+        }
         this.spawnDamagePopup(
           dv.worldX,
           dv.worldY,
@@ -2910,6 +4302,7 @@ export class ArenaScene {
               0.2,
               0.95,
             );
+            this.spawnVfxAnim('hit_spark_sheet', ev.worldX, ev.worldY, 165, 0, 0xffd54f);
             this.spawnBurstVfx(
               ev.worldX,
               ev.worldY,
@@ -2960,6 +4353,7 @@ export class ArenaScene {
             );
             break;
           case 'revive_burst':
+            this.spawnVfxAnim('heal_pickup_sheet', ev.worldX, ev.worldY, 172);
             this.spawnShockwaveRing(
               ev.worldX,
               ev.worldY,
@@ -2991,6 +4385,7 @@ export class ArenaScene {
             }
             break;
           case 'explosive_kill':
+            this.spawnVfxAnim('explosion_sheet', ev.worldX, ev.worldY, 154);
             this.spawnShockwaveRing(
               ev.worldX,
               ev.worldY,
@@ -3002,6 +4397,7 @@ export class ArenaScene {
             );
             break;
           case 'shield_block':
+            this.spawnVfxAnim('hit_spark_sheet', ev.worldX, ev.worldY, 128, 0, 0x80f0ff);
             this.spawnShockwaveRing(
               ev.worldX,
               ev.worldY,
@@ -3032,6 +4428,7 @@ export class ArenaScene {
             );
             break;
           case 'lifesteal_heal':
+            this.spawnVfxAnim('heal_pickup_sheet', ev.worldX, ev.worldY, 100);
             if (ev.amount > 0) {
               this.spawnHealPopup(ev.worldX, ev.worldY, ev.amount);
             }
@@ -3054,6 +4451,11 @@ export class ArenaScene {
   }
 
   private syncProjectiles(projectiles: readonly ProjectileState[]): void {
+    const slashFrames = this.vfxFramesBySheet.get('slash_arc_sheet');
+    const fireballFrames = this.vfxFramesBySheet.get('fireball_sheet');
+    const slashMeta = VFX_SHEET_MANIFEST.slash_arc_sheet;
+    const fireballMeta = VFX_SHEET_MANIFEST.fireball_sheet;
+
     const count = Math.min(projectiles.length, this.projectileVisuals.length);
     for (let i = 0; i < count; i++) {
       const p = projectiles[i];
@@ -3069,8 +4471,33 @@ export class ArenaScene {
       slot.container.position.set(screenX, screenY);
       slot.container.rotation = -Math.atan2(p.vy, p.vx);
       slot.container.scale.set(this.scaleRatio);
-      slot.slash.visible = p.kind === 'slash';
-      slot.fireball.visible = p.kind === 'fireball';
+
+      const isSlash = p.kind === 'slash';
+      const isFireball = p.kind === 'fireball';
+      if (slot.slashSprite !== null && slashFrames !== undefined) {
+        slot.slash.visible = false;
+        slot.slashSprite.visible = isSlash;
+        if (isSlash) {
+          const idx =
+            Math.floor(this.vfxElapsedSec * slashMeta.fps) % slashFrames.length;
+          slot.slashSprite.texture = slashFrames[idx];
+        }
+      } else {
+        slot.slash.visible = isSlash;
+      }
+
+      if (slot.fireballSprite !== null && fireballFrames !== undefined) {
+        slot.fireball.visible = false;
+        slot.fireballSprite.visible = isFireball;
+        if (isFireball) {
+          const idx =
+            Math.floor(this.vfxElapsedSec * fireballMeta.fps) %
+            fireballFrames.length;
+          slot.fireballSprite.texture = fireballFrames[idx];
+        }
+      } else {
+        slot.fireball.visible = isFireball;
+      }
     }
     for (let i = count; i < this.projectileVisuals.length; i++) {
       this.projectileVisuals[i].container.visible = false;
@@ -3170,6 +4597,74 @@ export class ArenaScene {
     g.alpha = 1;
     slot.lifeSec = LIGHTNING_ARC_LIFE_SEC;
     slot.maxLifeSec = LIGHTNING_ARC_LIFE_SEC;
+
+    if (len > 4) {
+      const midX = (fromX + toX) * 0.5;
+      const midY = (fromY + toY) * 0.5;
+      const rot = Math.atan2(dy, dx);
+      const stretchPx = Math.max(48, len / Math.max(0.25, this.scaleRatio));
+      const heightPx = clamp(stretchPx * 0.42, 46, 86);
+      this.spawnVfxAnim(
+        'lightning_sheet',
+        midX,
+        midY,
+        heightPx,
+        rot,
+        0xffffff,
+        stretchPx,
+      );
+    }
+  }
+
+  private spawnVfxAnim(
+    sheetId: VfxSheetId,
+    worldX: number,
+    worldY: number,
+    targetHeightPx: number,
+    rotationRad = 0,
+    tint = 0xffffff,
+    stretchWidthPx = 0,
+  ): void {
+    if (this.vfxAnimPool === null) {
+      return;
+    }
+    const frames = this.vfxFramesBySheet.get(sheetId);
+    if (frames === undefined || frames.length === 0) {
+      return;
+    }
+    if (this.vfxAnimPool.activeCount >= MAX_VFX_ANIM_SLOTS) {
+      return;
+    }
+
+    const meta = VFX_SHEET_MANIFEST[sheetId];
+    const slot = this.vfxAnimPool.acquire();
+    const scaleY = targetHeightPx / Math.max(1, meta.cellHeight);
+    const scaleX =
+      stretchWidthPx > 0
+        ? stretchWidthPx / Math.max(1, meta.cellWidth)
+        : scaleY;
+
+    slot.frames = frames;
+    slot.frameCount = frames.length;
+    slot.fps = meta.fps;
+    slot.elapsedSec = 0;
+    slot.worldX = worldX;
+    slot.worldY = worldY;
+    slot.baseScaleX = scaleX;
+    slot.baseScaleY = scaleY;
+
+    slot.sprite.texture = frames[0];
+    slot.sprite.anchor.set(0.5, sheetId === 'heal_pickup_sheet' ? 0.78 : 0.5);
+    slot.sprite.position.set(
+      this.offsetX + worldX * this.scalePxPerMeter,
+      this.offsetY + (ARENA_HEIGHT_M - worldY) * this.scalePxPerMeter,
+    );
+    slot.sprite.scale.set(scaleX * this.scaleRatio, scaleY * this.scaleRatio);
+    slot.sprite.rotation = rotationRad;
+    slot.sprite.tint = tint;
+    slot.sprite.alpha = 1;
+    slot.sprite.visible = true;
+    this.activeVfxAnims.push(slot);
   }
 
   private spawnShockwaveRing(
@@ -3239,6 +4734,65 @@ export class ArenaScene {
         slot.graphic.alpha = slot.startAlpha * (1 - t);
       }
     }
+
+    for (let i = this.activeVfxAnims.length - 1; i >= 0; i--) {
+      const anim = this.activeVfxAnims[i];
+      anim.elapsedSec += dtSec;
+      const frameIdx = Math.floor(anim.elapsedSec * anim.fps);
+      if (anim.frames === null || frameIdx >= anim.frameCount) {
+        const lastIdx = this.activeVfxAnims.length - 1;
+        if (i !== lastIdx) {
+          this.activeVfxAnims[i] = this.activeVfxAnims[lastIdx];
+        }
+        this.activeVfxAnims.pop();
+        this.vfxAnimPool?.release(anim);
+        continue;
+      }
+      anim.sprite.texture = anim.frames[frameIdx];
+      anim.sprite.position.set(
+        this.offsetX + anim.worldX * this.scalePxPerMeter,
+        this.offsetY + (ARENA_HEIGHT_M - anim.worldY) * this.scalePxPerMeter,
+      );
+      anim.sprite.scale.set(
+        anim.baseScaleX * this.scaleRatio,
+        anim.baseScaleY * this.scaleRatio,
+      );
+    }
+  }
+
+  private updateBarrelAnimations(physics: PhysicsWorld): void {
+    for (
+      let i = 0;
+      i < physics.barrels.length && i < this.barrelGraphics.length;
+      i++
+    ) {
+      const b = physics.barrels[i];
+      const g = this.barrelGraphics[i];
+      g.visible = !b.exploded;
+      if (b.exploded) {
+        continue;
+      }
+      let nearFighter = false;
+      for (let f = 0; f < physics.allFighters.length; f++) {
+        const fighter = physics.allFighters[f];
+        if (fighter.dead || fighter.destroyed) {
+          continue;
+        }
+        const pos = fighter.bodies.torso.getPosition();
+        const dx = pos.x - b.x;
+        const dy = pos.y - b.y;
+        if (dx * dx + dy * dy <= BARREL_WARN_RADIUS_M * BARREL_WARN_RADIUS_M) {
+          nearFighter = true;
+          break;
+        }
+      }
+      if (nearFighter) {
+        const pulseOn = Math.floor(this.vfxElapsedSec * 10) % 2 === 0;
+        g.tint = pulseOn ? 0xffd54f : 0xff8a65;
+      } else if (g.tint !== 0xffffff) {
+        g.tint = 0xffffff;
+      }
+    }
   }
 
   private updateBouncePadAnimations(dtSec: number): void {
@@ -3252,7 +4806,7 @@ export class ArenaScene {
         const nextT = Math.max(0, t - dtSec);
         this.bouncePadFlashSec[i] = nextT;
         const ratio = nextT / BOUNCE_PAD_COOLDOWN_SEC;
-        g.scale.set(1 + 0.08 * ratio, 1 - 0.35 * ratio);
+        g.scale.set(1 + 0.14 * ratio, 1 - 0.42 * ratio);
         g.tint = 0xe0f7fa;
       } else if (g.scale.y !== 1 || g.tint !== 0xffffff) {
         g.scale.set(1, 1);
@@ -3261,9 +4815,157 @@ export class ArenaScene {
     }
   }
 
+  private triggerWeaponCritFlash(
+    targetFighterId: number,
+    worldX: number,
+    worldY: number,
+  ): void {
+    let bestVisual: FighterVisual | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.fighterVisuals.length; i++) {
+      const v = this.fighterVisuals[i];
+      if (
+        !v.fighter.isPlayer ||
+        v.fighter.dead ||
+        v.fighter.fighterId === targetFighterId ||
+        v.weapon === null ||
+        v.fighter.weaponBody === null
+      ) {
+        continue;
+      }
+      const pos = v.fighter.weaponBody.getPosition();
+      const dx = pos.x - worldX;
+      const dy = pos.y - worldY;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestVisual = v;
+      }
+    }
+    if (bestVisual !== null && bestVisual.weapon !== null) {
+      bestVisual.weaponCritFlashSec = CRIT_WEAPON_FLASH_SEC;
+      const weaponMult = bestVisual.fighter.isPlayer
+        ? this.displayedWeaponScaleMult
+        : 1;
+      bestVisual.weapon.scale.set(this.scaleRatio * weaponMult * 1.14);
+      if (bestVisual.weaponTintTarget !== null) {
+        bestVisual.weaponTintTarget.tint =
+          bestVisual.weaponId === 'laser_sword' ? 0x80ffff : 0xfff59d;
+      }
+    }
+  }
+
+  private updateWeaponSwingTrail(
+    v: FighterVisual,
+    f: RagdollFighter,
+    dtSec: number,
+  ): void {
+    const g = v.swingTrail;
+    if (g === null) {
+      return;
+    }
+    if (f.dead || f.destroyed || f.weaponBody === null) {
+      if (v.trailCount > 0) {
+        v.trailCount = 0;
+        g.clear();
+      }
+      return;
+    }
+
+    // Age samples and drop expired tail entries
+    let aliveCount = 0;
+    for (let s = 0; s < v.trailCount; s++) {
+      const idx =
+        (v.trailHead - 1 - s + SWING_TRAIL_CAPACITY) % SWING_TRAIL_CAPACITY;
+      const nextAge = v.trailAges[idx] + dtSec;
+      if (nextAge < SWING_TRAIL_LIFE_SEC) {
+        v.trailAges[idx] = nextAge;
+        aliveCount += 1;
+      } else {
+        break;
+      }
+    }
+    v.trailCount = aliveCount;
+
+    const angVel = Math.abs(f.weaponBody.getAngularVelocity());
+    if (angVel >= SWING_TRAIL_MIN_ANG_VEL) {
+      const pos = f.weaponBody.getPosition();
+      const angle = f.weaponBody.getAngle();
+      const sinA = Math.sin(angle);
+      const cosA = Math.cos(angle);
+      const def = STARTER_WEAPONS[v.weaponId];
+      const weaponMult = f.isPlayer ? this.displayedWeaponScaleMult : 1;
+      const baseReachM = def.reachM * weaponMult;
+      const tipDist =
+        baseReachM * (0.9 * WEAPON_VISUAL_SCALE - WEAPON_PHYSICS_GRIP_OFFSET_RATIO);
+      const baseDist =
+        baseReachM * (0.25 * WEAPON_VISUAL_SCALE - WEAPON_PHYSICS_GRIP_OFFSET_RATIO);
+
+      const writeIdx = v.trailHead;
+      v.trailTipXs[writeIdx] = pos.x + sinA * tipDist;
+      v.trailTipYs[writeIdx] = pos.y - cosA * tipDist;
+      v.trailBaseXs[writeIdx] = pos.x + sinA * baseDist;
+      v.trailBaseYs[writeIdx] = pos.y - cosA * baseDist;
+      v.trailAges[writeIdx] = 0;
+      v.trailHead = (writeIdx + 1) % SWING_TRAIL_CAPACITY;
+      if (v.trailCount < SWING_TRAIL_CAPACITY) {
+        v.trailCount += 1;
+      }
+    }
+
+    if (v.trailCount < 2) {
+      g.clear();
+      return;
+    }
+
+    g.clear();
+    const colors = WEAPON_TRAIL_COLORS[v.weaponId];
+    for (let s = 0; s < v.trailCount - 1; s++) {
+      const idx0 =
+        (v.trailHead - 1 - s + SWING_TRAIL_CAPACITY) % SWING_TRAIL_CAPACITY;
+      const idx1 =
+        (v.trailHead - 2 - s + SWING_TRAIL_CAPACITY) % SWING_TRAIL_CAPACITY;
+      const fade = clamp(1 - v.trailAges[idx0] / SWING_TRAIL_LIFE_SEC, 0, 1);
+      if (fade <= 0.02) {
+        continue;
+      }
+
+      const b0x = this.offsetX + v.trailBaseXs[idx0] * this.scalePxPerMeter;
+      const b0y =
+        this.offsetY +
+        (ARENA_HEIGHT_M - v.trailBaseYs[idx0]) * this.scalePxPerMeter;
+      const t0x = this.offsetX + v.trailTipXs[idx0] * this.scalePxPerMeter;
+      const t0y =
+        this.offsetY +
+        (ARENA_HEIGHT_M - v.trailTipYs[idx0]) * this.scalePxPerMeter;
+      const t1x = this.offsetX + v.trailTipXs[idx1] * this.scalePxPerMeter;
+      const t1y =
+        this.offsetY +
+        (ARENA_HEIGHT_M - v.trailTipYs[idx1]) * this.scalePxPerMeter;
+      const b1x = this.offsetX + v.trailBaseXs[idx1] * this.scalePxPerMeter;
+      const b1y =
+        this.offsetY +
+        (ARENA_HEIGHT_M - v.trailBaseYs[idx1]) * this.scalePxPerMeter;
+
+      this.trailFillStyle.color = colors.outer;
+      this.trailFillStyle.alpha = 0.52 * fade;
+      g.moveTo(b0x, b0y)
+        .lineTo(t0x, t0y)
+        .lineTo(t1x, t1y)
+        .lineTo(b1x, b1y)
+        .closePath()
+        .fill(this.trailFillStyle);
+
+      this.trailStrokeStyle.color = colors.inner;
+      this.trailStrokeStyle.width = Math.max(2, 4.5 * this.scaleRatio * fade);
+      this.trailStrokeStyle.alpha = 0.88 * fade;
+      g.moveTo(t0x, t0y).lineTo(t1x, t1y).stroke(this.trailStrokeStyle);
+    }
+  }
+
   private syncBodyGraphic(
     body: { getPosition(): { x: number; y: number }; getAngle(): number },
-    graphic: Graphics,
+    graphic: Container,
   ): void {
     const pos = body.getPosition();
     graphic.position.set(
@@ -3342,30 +5044,32 @@ export class ArenaScene {
       this.activeParticles.push(p);
     }
 
-    const smokeCount = Math.round(3 + clampedIntensity * 2);
+    // Week 8 (B7): keep impact smoke sparse and translucent so it never hides
+    // the fighter or the hit point. Sparks and hit-stop carry the feedback.
+    const smokeCount = Math.round(0.5 + clampedIntensity * 0.8);
     for (let i = 0; i < smokeCount; i++) {
       if (this.particlePool.activeCount >= MAX_VFX_PARTICLES) {
         break;
       }
       const p = this.particlePool.acquire();
       const angle = Math.random() * Math.PI * 2;
-      const speed = (35 + Math.random() * 75) * this.scaleRatio;
+      const speed = (25 + Math.random() * 55) * this.scaleRatio;
       p.kind = 'smoke';
       p.vx = Math.cos(angle) * speed;
-      p.vy = Math.sin(angle) * speed - 55 * this.scaleRatio;
-      p.angularVelocity = (Math.random() - 0.5) * 1.4;
-      p.maxLifeSec = 0.32 + Math.random() * 0.22;
+      p.vy = Math.sin(angle) * speed - 45 * this.scaleRatio;
+      p.angularVelocity = (Math.random() - 0.5) * 1.2;
+      p.maxLifeSec = 0.18 + Math.random() * 0.12;
       p.lifeSec = p.maxLifeSec;
-      p.startScale = (0.7 + Math.random() * 0.5) * this.scaleRatio;
-      p.endScale = (1.65 + Math.random() * 0.7) * this.scaleRatio;
-      p.startAlpha = 0.85;
+      p.startScale = (0.5 + Math.random() * 0.3) * this.scaleRatio;
+      p.endScale = (1.0 + Math.random() * 0.35) * this.scaleRatio;
+      p.startAlpha = 0.38;
       p.gravityScale = -0.15;
 
       p.sprite.texture = this.smokeTexture;
       p.sprite.x = screenX;
       p.sprite.y = screenY;
       p.sprite.tint = smokeColor;
-      p.sprite.alpha = 0.85;
+      p.sprite.alpha = 0.38;
       p.sprite.scaleX = p.startScale;
       p.sprite.scaleY = p.startScale;
       p.sprite.rotation = 0;
@@ -3378,6 +5082,7 @@ export class ArenaScene {
     worldY: number,
     scaleMult: number,
   ): void {
+    this.spawnVfxAnim('smoke_poof_sheet', worldX, worldY, 118 * scaleMult);
     if (this.particlePool === null || this.smokeTexture === null) {
       return;
     }
@@ -3552,6 +5257,16 @@ export class ArenaScene {
       popup.text.text = `${STRINGS.CRIT_POPUP_PREFIX}${Math.round(amount)}!`;
       popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
       popup.popScale = 1.5;
+    } else if (amount < DAMAGE_TIER_LIGHT) {
+      popup.text.style = this.popupLightStyle;
+      popup.text.text = `${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC * 0.8;
+      popup.popScale = 0.95;
+    } else if (amount >= DAMAGE_TIER_HEAVY) {
+      popup.text.style = this.popupHeavyStyle;
+      popup.text.text = `${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
+      popup.popScale = 1.36;
     } else {
       popup.text.style = this.popupNormalStyle;
       popup.text.text = `${Math.round(amount)}`;
@@ -3898,7 +5613,7 @@ export class ArenaScene {
   private buildTouchButtons(): void {
     const r = this.touchButtonRadiusPx;
     const style = new TextStyle({
-      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+      fontFamily: FONT_BODY,
       fontSize: 13,
       fontWeight: '700',
       fill: PALETTE.PLAYER_OUTLINE,
@@ -3984,6 +5699,51 @@ export class ArenaScene {
         this.hpBarFill.scale.x = hpRatio;
       }
 
+      const hudDt =
+        this.lastHudFrameMs > 0
+          ? Math.min(0.1, (nowMs - this.lastHudFrameMs) / 1000)
+          : 1 / 60;
+      this.lastHudFrameMs = nowMs;
+      if (this.displayedHpTrailRatio < hpRatio) {
+        this.displayedHpTrailRatio = hpRatio;
+      } else if (this.displayedHpTrailRatio > hpRatio) {
+        this.displayedHpTrailRatio = Math.max(
+          hpRatio,
+          this.displayedHpTrailRatio - hudDt * 0.85,
+        );
+      }
+      if (this.hpBarTrail.scale.x !== this.displayedHpTrailRatio) {
+        this.hpBarTrail.scale.x = this.displayedHpTrailRatio;
+      }
+
+      if (combatState !== undefined) {
+        const goldNow = combatState.runGold ?? 0;
+        if (this.lastSeenGold >= 0 && goldNow > this.lastSeenGold) {
+          this.goldPopSec = 0.3;
+        }
+        this.lastSeenGold = goldNow;
+      }
+      if (this.goldPopSec > 0) {
+        this.goldPopSec = Math.max(0, this.goldPopSec - hudDt);
+        const popT = 1 - this.goldPopSec / 0.3;
+        this.goldText.scale.set(1 + 0.2 * Math.sin(Math.PI * popT));
+      } else if (this.goldText.scale.x !== 1) {
+        this.goldText.scale.set(1);
+      }
+
+      // Rift wave banner fade/slide. Cheap scalar math only.
+      if (this.waveBannerSec > 0) {
+        this.waveBannerSec = Math.max(0, this.waveBannerSec - hudDt);
+        const bannerT = 1 - this.waveBannerSec / 2.8;
+        const fadeIn = Math.min(1, bannerT / 0.12);
+        const fadeOut = Math.min(1, this.waveBannerSec / 0.45);
+        this.waveBannerContainer.alpha = Math.min(fadeIn, fadeOut);
+        this.waveBannerContainer.y = this.waveBannerBaseY - 12 * (1 - fadeIn);
+        if (this.waveBannerSec <= 0) {
+          this.waveBannerContainer.visible = false;
+        }
+      }
+
       if (this.hasSecondPlayer && combatState !== undefined) {
         const p2MaxHp =
           combatState.player2MaxHp !== undefined && combatState.player2MaxHp > 0
@@ -3999,6 +5759,28 @@ export class ArenaScene {
       this.duelScoreText.visible = this.isVersusMode;
 
       if (combatState !== undefined) {
+        if (combatState.runState === 'playing' && !this.onboardingShown) {
+          this.onboardingShown = true;
+          this.onboardingHideAtMs = nowMs + 4500;
+          this.onboardingText.visible = true;
+        }
+        const tookAction =
+          input.moveX !== 0 || input.jumpPressed || input.swingTriggered;
+        if (
+          this.onboardingText.visible &&
+          (tookAction ||
+            nowMs >= this.onboardingHideAtMs ||
+            combatState.runState === 'gameover' ||
+            combatState.runState === 'victory')
+        ) {
+          this.onboardingText.visible = false;
+        }
+        if (combatState.runState === 'drafting') {
+          this.onboardingText.visible = false;
+        }
+      }
+
+      if (combatState !== undefined) {
         const boss = combatState.activeBoss;
         if (boss !== null && boss.maxHp > 0) {
           this.bossHudContainer.visible = true;
@@ -4006,6 +5788,7 @@ export class ArenaScene {
           const bossKey = boss.archetype;
           if (bossKey !== this.lastDisplayedBossKey) {
             this.lastDisplayedBossKey = bossKey;
+            this.tryPlaySfx('boss_spawn', 900);
             this.bossNameText.text =
               boss.archetype === 'boss_dragon'
                 ? STRINGS.BOSS_DRAGON
@@ -4021,6 +5804,10 @@ export class ArenaScene {
           combatState.runState === 'gameover'
         ) {
           this.overlayContainer.visible = true;
+          // Shop only exists for solo roguelite runs; settings stays reachable
+          // everywhere (including versus) for accessibility.
+          this.shopButtonContainer.visible =
+            this.isCombatMode && !this.isVersusMode && !this.isWave10Stress;
           this.waveClearBannerText.visible = false;
         } else {
           this.overlayContainer.visible = false;
@@ -4096,6 +5883,13 @@ export class ArenaScene {
       return;
     }
 
+    const runGold = combatState.runGold ?? 0;
+    this.goldText.visible = !combatState.isVersus;
+    if (runGold !== this.lastDisplayedGold) {
+      this.lastDisplayedGold = runGold;
+      this.goldText.text = `${STRINGS.HUD_GOLD_PREFIX} ${runGold}`;
+    }
+
     const isStressWave10 = Boolean(
       this.isWave10Stress || combatState.isWave10Stress,
     );
@@ -4103,6 +5897,7 @@ export class ArenaScene {
       combatState.wave !== this.lastDisplayedWave ||
       combatState.enemiesRemaining !== this.lastDisplayedEnemiesLeft
     ) {
+      const waveChanged = combatState.wave !== this.lastDisplayedWave;
       this.lastDisplayedWave = combatState.wave;
       this.lastDisplayedEnemiesLeft = combatState.enemiesRemaining;
       this.waveStatusText.text = combatState.isVersus
@@ -4111,6 +5906,16 @@ export class ArenaScene {
           ? `${STRINGS.HUD_STRESS_WAVE10_MODE}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`
           : `${STRINGS.HUD_WAVE_PREFIX}${combatState.wave} / ${combatState.totalWaves}  |  ${STRINGS.HUD_ENEMIES_LEFT} ${combatState.enemiesRemaining}`;
       this.fitLeftHudTextsToMuteBoundary(16);
+
+      if (
+        waveChanged &&
+        !combatState.isVersus &&
+        !isStressWave10 &&
+        combatState.runState === 'playing'
+      ) {
+        this.showRiftWaveBanner(combatState.wave, combatState.totalWaves);
+        this.tryPlaySfx('wave_start', 600);
+      }
     }
 
     if (combatState.activeWeaponId !== this.lastDisplayedHudWeapon) {
@@ -4121,8 +5926,31 @@ export class ArenaScene {
       combatState.runState !== this.lastDisplayedRunState ||
       combatState.totalKilled !== this.lastDisplayedTotalKilled
     ) {
+      const previousRunState = this.lastDisplayedRunState;
       this.lastDisplayedRunState = combatState.runState;
       this.lastDisplayedTotalKilled = combatState.totalKilled;
+
+      if (
+        combatState.runState === 'drafting' &&
+        previousRunState !== 'drafting'
+      ) {
+        this.tryPlaySfx('draft_open', 400);
+      } else if (
+        previousRunState === 'drafting' &&
+        combatState.runState === 'playing'
+      ) {
+        this.tryPlaySfx('draft_pick', 200);
+      } else if (
+        combatState.runState === 'victory' &&
+        previousRunState !== 'victory'
+      ) {
+        this.tryPlaySfx('victory', 1500);
+      } else if (
+        combatState.runState === 'gameover' &&
+        previousRunState !== 'gameover'
+      ) {
+        this.tryPlaySfx('game_over', 1500);
+      }
 
       if (
         combatState.runState === 'victory' ||
@@ -4135,7 +5963,12 @@ export class ArenaScene {
         this.overlayTitleText.style.fill = isVictory
           ? PALETTE.PLAYER_ACCENT
           : PALETTE.ENEMY_PRIMARY;
-        this.overlayStatsText.text = `${STRINGS.OVERLAY_WAVE_REACHED}: ${combatState.wave} / ${combatState.totalWaves}\n${STRINGS.OVERLAY_DEFEATED}: ${combatState.totalKilled}`;
+        const bankedGold = combatState.runGoldEarned ?? 0;
+        const goldLine =
+          bankedGold > 0
+            ? `\n${STRINGS.OVERLAY_RUN_GOLD}: ${bankedGold}`
+            : '';
+        this.overlayStatsText.text = `${STRINGS.OVERLAY_WAVE_REACHED}: ${combatState.wave} / ${combatState.totalWaves}\n${STRINGS.OVERLAY_DEFEATED}: ${combatState.totalKilled}${goldLine}`;
       }
     }
 
@@ -4217,6 +6050,15 @@ export class ArenaScene {
     this.activeParticles.length = 0;
     this.particlePool?.releaseAll();
 
+    this.activeVfxAnims.length = 0;
+    this.vfxAnimPool?.releaseAll();
+    for (const frames of this.vfxFramesBySheet.values()) {
+      for (let i = 0; i < frames.length; i++) {
+        frames[i].destroy(false);
+      }
+    }
+    this.vfxFramesBySheet.clear();
+
     this.activeDebris.length = 0;
     this.debrisPool?.releaseAll();
 
@@ -4244,6 +6086,18 @@ export class ArenaScene {
     this.corpseBoxTexture = null;
     this.corpseCircleTexture?.destroy(true);
     this.corpseCircleTexture = null;
+
+    this.weaponTextures.clear();
+    this.propTextures.clear();
+    this.uiTextures.clear();
+    this.platformSprites.length = 0;
+    this.spikePitSprite = null;
+    this.overlayNineSlice = null;
+    this.restartBtnNineSlice = null;
+    this.shopBtnNineSlice = null;
+    this.settingsBtnNineSlice = null;
+    this.arenaBgTexture = null;
+    this.arenaBgSprite = null;
 
     if (this.initialized) {
       this.app.destroy(true, { children: true });

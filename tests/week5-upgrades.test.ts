@@ -33,7 +33,7 @@ describe('Week 5 Roguelite UpgradeSystem (M1)', () => {
     expect(DEFENSE_PITY_THRESHOLD).toBe(3);
     expect(MAX_REROLLS_PER_DRAFT).toBe(1);
     expect(MAX_DAMAGE_REDUCTION).toBe(0.6);
-    expect(DRAFT_TRIGGER_WAVES).toEqual([2, 4, 6, 8]);
+    expect(DRAFT_TRIGGER_WAVES).toEqual([1, 3, 5, 7]);
 
     expect(UPGRADE_CARDS).toHaveLength(16);
 

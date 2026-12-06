@@ -8,8 +8,9 @@
 ---
 
 ## 0. ACTIVE PROJECT STATE (CHECK BEFORE EVERY TASK)
-- **Current Phase:** `WEEK 7 — Playtest Prep & Execution (Phase 4: Blind Playtest 1)` *(Updated after Week 6 GO sign-off)*
-- **Next Gate:** `Playtest 1 Gate (Week 7)` (6–8 blind testers, `≥ 50%` "Yes" replay, Wave 1–2 dropout `< 45%`, First Input Latency `≤ 5s`).
+- **Current Phase:** `WEEK 9 — Telemetry, SDK & Final QA (Phase 5: Meta + Accessibility + SDK)` *(Updated after Week 8 close-out)*
+- **Next Gate:** `Week 9 Deliverables` (14 telemetry events, CrazyManager SDK v3, final QA, submission assets). Playtest 1 Gate data remains **unproven**: Week 7 shipped without the 6–8 blind-tester run, so the gate is treated as a recorded deviation, not a PASS.
+- **Week 8 status:** closed `2026-12-06`. Meta shop + accessibility + Playtest 1 fixes shipped, then the CrazyGames-quality pass: mobile safe-zone layout, self-hosted fonts, per-weapon/event audio at 44.1 kHz MP3, Rift wave banner, tiered damage numbers, earlier draft (Waves 1/3/5/7). `dist` 3.31 MiB, `vitest` 136/136.
 - **Scope Lock:** **STRICTLY LOCKED**. Do NOT add unscheduled features, extra languages, online servers, or >16 cards. Log any new ideas in `BACKLOG.md`.
 
 ---
@@ -98,17 +99,21 @@ All assets must come from approved sources. **Never** use assets with unclear li
 
 | Asset Type | Source | Format | License |
 |---|---|---|---|
-| **Characters / Weapons / UI** | Figma or Inkscape (self-drawn vector) | Export PNG `@2x` → Atlas | Owned |
-| **VFX (particles, sparks, smoke)** | PixiJS procedural (no textures) | Runtime-generated | N/A |
-| **SFX (5 files)** | Freesound.org (filter: CC0 only) | `.ogg` / `.mp3` 96kbps | CC0 |
-| **BGM (1 loop)** | Free Music Archive or Pixabay Music | `.ogg` / `.mp3` 96kbps mono | CC0 / Pixabay License |
+| **Characters / UI** | In-house 9-slice frames (`public/assets/ui/*.png`: `panel_frame`, `card_frame`, `btn_primary`, `btn_secondary`) + PixiJS procedural ragdolls | Transparent RGBA PNG + Runtime | Original / Owned |
+| **Arena Props (6 sprites)** | In-house generated & flood-fill chroma-keyed (`public/assets/props/*.png`: `platform`, `bounce_pad`, `spike_pit`, `explosive_barrel`, `healing_apple`, `shockwave_bomb`) | Transparent RGBA PNG | Original / Owned |
+| **Weapons (6 sprites)** | In-house generated & post-processed (`scripts/process-assets.mjs`, `public/assets/weapons/*.png`, `<= 512px`) | Transparent RGBA PNG | Original / Owned |
+| **Arena Backdrop** | In-house generated & compressed (`public/assets/arena/arena_bg.webp`, `1920x1080`, `< 250 KB`) | WebP (q85) | Original / Owned |
+| **CrazyGames Cover Art** | In-house generated & logo-composited (`marketing/covers/`, excluded from `public/` and `dist/`) | PNG (`16:9`, `3:4`, `1:1`) | Original / Owned |
+| **VFX (7 sprite sheets + particles)** | In-house generated & grid-processed (`scripts/process-vfx.mjs`, `public/assets/vfx/*.png`) + PixiJS procedural particles | Transparent RGBA PNG + Runtime | Original / Owned |
+| **SFX (5 files)** | Freesound.org (filter: CC0 only) / `scripts/generate-audio.mjs` | `.ogg` / `.mp3` / `.wav` | CC0 / Original / Owned |
+| **BGM (1 loop)** | Free Music Archive or Pixabay Music / `scripts/generate-audio.mjs` | `.ogg` / `.mp3` / `.wav` | CC0 / Original / Owned |
 | **Fonts** | Google Fonts (Inter or Rubik only) | `.woff2` | OFL |
 
 **PROHIBITED:**
 - Paid asset packs (even if affordable — creates license ambiguity for web distribution)
 - Ripped assets from other games
 - Assets with "free for non-commercial use only" licenses (CrazyGames runs ads = commercial use)
-- AI-generated art with unclear training data provenance (for MVP; can revisit post-launch)
+- Unvetted third-party AI assets with unclear licensing (only in-house generated + post-processed `Original / Owned` assets logged in `CREDITS.md` are permitted)
 
 **Credit Requirements:** Any CC0 asset used must be logged in `CREDITS.md` with source URL. CrazyGames does not require it, but good practice and protects against future audit.
 

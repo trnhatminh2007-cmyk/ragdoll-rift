@@ -1,7 +1,7 @@
 export const STRINGS = {
   TITLE: 'Ragdoll Rift',
   CONTROLS_HINT_DESKTOP:
-    'WASD / Arrows: Move & Jump  |  Mouse / Drag: Aim & Swing  |  R: Reset',
+    'WASD / Arrows: Move & Jump  |  Mouse: Aim, Click / Drag: Swing  |  1-6: Weapons  |  R: Reset',
   CONTROLS_HINT_MOBILE: 'Left Pad: Move  |  SWING: Tap Attack  |  JUMP: Tap Jump',
   TOUCH_JUMP: 'JUMP',
   TOUCH_SWING: 'ATTACK',
@@ -39,13 +39,40 @@ export const STRINGS = {
   OVERLAY_RESTART_HINT: 'Press R to Restart',
   OVERLAY_RESTART_BUTTON: 'Restart',
   CONTROLS_HINT_COMBAT_DESKTOP:
-    'WASD / Arrows: Move & Jump  |  Mouse: Aim & Swing  |  1-3: Weapons  |  R: Restart',
+    'WASD / Arrows: Move & Jump  |  Mouse: Aim, Click: Swing  |  1-6: Weapons  |  R: Restart',
 
   // Week 4: Audio HUD, Wave 10 Stress & Crit Popups (EN-only ASCII)
   HUD_MUTE_ON: 'Audio: OFF [M]',
   HUD_MUTE_OFF: 'Audio: ON [M]',
   HUD_STRESS_WAVE10_MODE: 'Wave 10 Stress (8 Enemies + Boss)',
   CRIT_POPUP_PREFIX: 'CRIT ',
+
+  // Week 8 Phase 3: Rift wave storytelling (EN-only ASCII)
+  RIFT_WAVE_TITLE_PREFIX: 'WAVE ',
+  RIFT_WAVE_TITLES: [
+    'THE RIFT OPENS',
+    'SLIME TIDE',
+    'WINGS IN THE DARK',
+    'BANDAGE BRIGADE',
+    'STONE AND FURY',
+    'THE HORDE',
+    'CINDER AND ASH',
+    'DRAGON SHADOW',
+    'THE LAST BREATH',
+    'RIFT BREAKER',
+  ],
+  RIFT_WAVE_SUBTITLES: [
+    'Hold the line - the arena is awake.',
+    'Slimes bounce in from the first tear.',
+    'Bats dive from the broken sky.',
+    'Wrapped horrors march in step.',
+    'A golem cracks the floor open.',
+    'Everything the Rift has left.',
+    'The air burns before the boss lands.',
+    'A dragon circles above the Rift.',
+    'One wave between you and the core.',
+    'Break the Rift. End the run.',
+  ],
 
   // Week 5: Roguelite Draft Modal & 16 Upgrade Cards (EN-only ASCII)
   DRAFT_TITLE: 'CHOOSE AN UPGRADE',
@@ -106,7 +133,7 @@ export const STRINGS = {
   MODE_SELECT_COOP: 'Co-op Survival',
   MODE_SELECT_COOP_DESC: 'Two players hold the arena together through 10 waves.',
   MODE_SELECT_TOUCH_NOTE: 'Local 2-player modes need a keyboard and are hidden on touch devices.',
-  MODE_SELECT_P1_KEYS: 'P1: WASD + Space, mouse aim, 1-3 weapons',
+  MODE_SELECT_P1_KEYS: 'P1: WASD + Space, mouse aim + click to swing, 1-6 weapons',
   MODE_SELECT_P2_KEYS: 'P2: Arrow keys + Enter to swing. Both fighters auto-aim in PvP.',
   CONTROLS_HINT_TWO_PLAYER:
     'P1: WASD + Space + Click  |  P2: Arrows + Enter  |  Auto-aim  |  Tab: P1 mouse  |  R: Restart',
@@ -118,4 +145,70 @@ export const STRINGS = {
   DUEL_WINS_MATCH: ' WINS THE MATCH',
   DUEL_SCORE_LABEL: 'Score',
   DUEL_ROUNDS_LABEL: 'Rounds',
+
+  // Week 8: Meta Shop, Accessibility Settings & Playtest 1 fixes (EN-only ASCII)
+  WEAPON_FRYING_PAN: 'Frying Pan',
+  WEAPON_LASER_SWORD: 'Laser Sword',
+  WEAPON_GRENADE_LAUNCHER: 'Grenade Launcher',
+  HUD_GOLD_PREFIX: 'Gold:',
+  HUD_LEVEL_PREFIX: 'Lv ',
+  OVERLAY_RUN_GOLD: 'Gold Earned',
+  OVERLAY_SHOP_BUTTON: 'Meta Shop [B]',
+  OVERLAY_SETTINGS_BUTTON: 'Settings [O]',
+  ONBOARDING_HINT:
+    'Survive 10 waves - Draft cards to build crazy combos!',
+  ONBOARDING_HINT_TOUCH:
+    'Survive 10 waves - Draft cards to build crazy combos! Left pad moves, ATTACK and JUMP sit on the right.',
+  ONBOARDING_HINT_VERSUS:
+    'Best of 3 - Knock your rival out or into the Spike Pit!',
+  ONBOARDING_HINT_COOP:
+    'Team up to survive 10 waves - Watch out for friendly barrels!',
+
+  SHOP_TITLE: 'META SHOP',
+  SHOP_SUBTITLE: 'Permanent upgrades and weapon unlocks. Gold is saved between runs.',
+  SHOP_STATS_HEADER: 'PERMANENT STATS',
+  SHOP_WEAPONS_HEADER: 'WEAPONS',
+  SHOP_GOLD_PREFIX: 'Gold:',
+  SHOP_MAXED: 'MAX',
+  SHOP_BUY_BUTTON: 'Buy',
+  SHOP_EQUIP_BUTTON: 'Equip',
+  SHOP_EQUIPPED_BUTTON: 'Equipped',
+  SHOP_OWNED_LABEL: 'OWNED',
+  SHOP_TRIAL_BUTTON: 'Try (Rewarded Ad)',
+  SHOP_TRIAL_ACTIVE: 'Trial Active',
+  SHOP_TRIAL_HINT: 'Trial = one free run with a locked weapon, then it ends.',
+  SHOP_NOT_ENOUGH_GOLD: 'Not enough gold',
+  SHOP_CLOSE_BUTTON: 'Close',
+  SHOP_STAT_MAX_HP: 'Max HP',
+  SHOP_STAT_SWING_FORCE: 'Swing Force',
+  SHOP_STAT_STUN_RESIST: 'Stun Resist',
+  SHOP_STAT_GOLD_GAIN: 'Gold Gain',
+  SHOP_STAT_MAX_HP_DESC: '+10 Max HP per level.',
+  SHOP_STAT_SWING_FORCE_DESC: '+6% weapon knockback per level.',
+  SHOP_STAT_STUN_RESIST_DESC: '-8% stun duration per level.',
+  SHOP_STAT_GOLD_GAIN_DESC: '+10% gold earned per level.',
+  SHOP_RUN_EARNED_PREFIX: 'Banked this run:',
+  SHOP_AD_UNAVAILABLE: 'Rewarded ads are unavailable in this build.',
+
+  SETTINGS_TITLE: 'SETTINGS',
+  SETTINGS_SUBTITLE: 'Audio, visuals and desktop controls.',
+  SETTINGS_SFX: 'SFX Volume',
+  SETTINGS_BGM: 'BGM Volume',
+  SETTINGS_MUTE: 'Master Mute',
+  SETTINGS_COLORBLIND: 'Colorblind Mode',
+  SETTINGS_COLORBLIND_DEFAULT: 'Default (enemy orange / purple)',
+  SETTINGS_COLORBLIND_DEUTERANOPIA: 'Deuteranopia (blue / amber enemies)',
+  SETTINGS_COLORBLIND_TRITANOPIA: 'Tritanopia (red / yellow enemies)',
+  SETTINGS_KEYS_HEADER: 'KEY BINDINGS (desktop only)',
+  SETTINGS_KEY_MOVE_LEFT: 'Move Left',
+  SETTINGS_KEY_MOVE_RIGHT: 'Move Right',
+  SETTINGS_KEY_JUMP: 'Jump',
+  SETTINGS_KEY_RESET: 'Restart',
+  SETTINGS_REBIND_HINT: 'Click a key, then press a new one. Esc cancels.',
+  SETTINGS_RESET_KEYS: 'Reset Key Bindings',
+  SETTINGS_CLOSE_BUTTON: 'Close',
+  SETTINGS_TOUCH_NOTE: 'Key remapping is desktop only. Touch controls stay on screen.',
+  SETTINGS_KEY_CONFLICT: 'That key is already used for another action.',
+  SETTINGS_KEY_RESERVED:
+    'That key is reserved (Space jumps, M mutes) or unsupported. Pick another.',
 } as const;

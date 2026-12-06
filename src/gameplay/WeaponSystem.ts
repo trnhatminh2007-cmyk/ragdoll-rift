@@ -8,7 +8,7 @@ export type { WeaponId };
 
 export interface WeaponDefinition {
   readonly id: WeaponId;
-  readonly slot: 1 | 2 | 3;
+  readonly slot: 1 | 2 | 3 | 4 | 5 | 6;
   readonly reachM: number;
   readonly widthM: number;
   readonly massKg: number;
@@ -60,18 +60,75 @@ export const STARTER_WEAPONS: Record<WeaponId, WeaponDefinition> = {
     color: WEAPON_PALETTE.LONG_SPEAR_COLOR,
     accentColor: WEAPON_PALETTE.LONG_SPEAR_ACCENT,
   },
+  // Week 8 meta-shop unlocks. They reuse the swing physics but each has a
+  // clearly different reach / mass / knockback profile.
+  frying_pan: {
+    id: 'frying_pan',
+    slot: 4,
+    reachM: 0.95,
+    widthM: 0.42,
+    massKg: 0.9,
+    damage: 14,
+    knockbackMultiplier: 1.4,
+    swingSpeedMultiplier: 0.92,
+    hitCooldownSec: 0.18,
+    color: WEAPON_PALETTE.FRYING_PAN_COLOR,
+    accentColor: WEAPON_PALETTE.FRYING_PAN_ACCENT,
+  },
+  laser_sword: {
+    id: 'laser_sword',
+    slot: 5,
+    reachM: 1.5,
+    widthM: 0.12,
+    massKg: 0.45,
+    damage: 13,
+    knockbackMultiplier: 0.7,
+    swingSpeedMultiplier: 1.3,
+    hitCooldownSec: 0.1,
+    color: WEAPON_PALETTE.LASER_SWORD_COLOR,
+    accentColor: WEAPON_PALETTE.LASER_SWORD_ACCENT,
+  },
+  grenade_launcher: {
+    id: 'grenade_launcher',
+    slot: 6,
+    reachM: 1.0,
+    widthM: 0.5,
+    massKg: 1.8,
+    damage: 30,
+    knockbackMultiplier: 2.1,
+    swingSpeedMultiplier: 0.6,
+    hitCooldownSec: 0.3,
+    color: WEAPON_PALETTE.GRENADE_LAUNCHER_COLOR,
+    accentColor: WEAPON_PALETTE.GRENADE_LAUNCHER_ACCENT,
+  },
 };
 
 export const WEAPON_SLOT_ORDER: readonly WeaponId[] = [
   'knight_sword',
   'war_hammer',
   'long_spear',
+  'frying_pan',
+  'laser_sword',
+  'grenade_launcher',
 ] as const;
 
 const DAMAGE_SPEED_RANGE_MPS = 10.0;
+/**
+ * Week 8 (playtest B7): reports of 5-45 damage on the same weapon made swing
+ * speed feel random. Cap the speed bonus at +25% instead of +50% so the
+ * damage range stays readable while fast swings still feel rewarding.
+ */
+const DAMAGE_SPEED_BONUS_MAX = 0.25;
 
 export class WeaponSystem {
   private _activeWeaponId: WeaponId = 'knight_sword';
+  private defaultWeaponId: WeaponId = 'knight_sword';
+  /** Week 8: only permanently-owned (or trial) weapons may be equipped. */
+  private usableIds: ReadonlySet<WeaponId> = new Set<WeaponId>([
+    'knight_sword',
+    'war_hammer',
+    'long_spear',
+  ]);
 
   get activeWeaponId(): WeaponId {
     return this._activeWeaponId;
@@ -81,16 +138,37 @@ export class WeaponSystem {
     return STARTER_WEAPONS[this._activeWeaponId];
   }
 
-  switchWeapon(id: WeaponId): WeaponDefinition {
+  isUsable(id: WeaponId): boolean {
+    return this.usableIds.has(id);
+  }
+
+  /** Applied at boot and again after the meta shop changes the loadout. */
+  setLoadout(ids: readonly WeaponId[], startId: WeaponId): WeaponDefinition {
+    this.usableIds = new Set<WeaponId>(ids);
+    const nextDefault = this.usableIds.has(startId)
+      ? startId
+      : (ids[0] ?? 'knight_sword');
+    this.defaultWeaponId = nextDefault;
+    this._activeWeaponId = nextDefault;
+    return STARTER_WEAPONS[nextDefault];
+  }
+
+  setActiveWeapon(id: WeaponId): WeaponDefinition {
     this._activeWeaponId = id;
     return STARTER_WEAPONS[id];
   }
 
+  switchWeapon(id: WeaponId): WeaponDefinition {
+    return this.setActiveWeapon(id);
+  }
+
   switchBySlot(slot: number): WeaponDefinition | null {
-    if (slot === 1 || slot === 2 || slot === 3) {
+    if (Number.isInteger(slot) && slot >= 1 && slot <= WEAPON_SLOT_ORDER.length) {
       const id = WEAPON_SLOT_ORDER[slot - 1];
-      this._activeWeaponId = id;
-      return STARTER_WEAPONS[id];
+      if (!this.usableIds.has(id)) {
+        return null;
+      }
+      return this.setActiveWeapon(id);
     }
     return null;
   }
@@ -98,7 +176,10 @@ export class WeaponSystem {
   computeDamage(relSpeed: number, weapon?: WeaponDefinition): number {
     const def = weapon ?? STARTER_WEAPONS[this._activeWeaponId];
     const baseDamage = def.damage;
-    const maxDamage = Math.max(baseDamage, Math.round(baseDamage * 1.5));
+    const maxDamage = Math.max(
+      baseDamage,
+      Math.round(baseDamage * (1 + DAMAGE_SPEED_BONUS_MAX)),
+    );
 
     if (!Number.isFinite(relSpeed) || relSpeed <= MIN_WEAPON_IMPACT_SPEED) {
       return Math.max(1, baseDamage);
@@ -108,13 +189,13 @@ export class WeaponSystem {
       1,
       (relSpeed - MIN_WEAPON_IMPACT_SPEED) / DAMAGE_SPEED_RANGE_MPS,
     );
-    const scaled = Math.round(baseDamage * (1 + 0.5 * bonusT));
+    const scaled = Math.round(baseDamage * (1 + DAMAGE_SPEED_BONUS_MAX * bonusT));
     const clamped =
       scaled < baseDamage ? baseDamage : scaled > maxDamage ? maxDamage : scaled;
     return Math.max(1, clamped);
   }
 
   reset(): void {
-    this._activeWeaponId = 'knight_sword';
+    this._activeWeaponId = this.defaultWeaponId;
   }
 }

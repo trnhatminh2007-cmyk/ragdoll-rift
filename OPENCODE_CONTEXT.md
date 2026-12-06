@@ -1,4 +1,4 @@
-# OPENCODE_CONTEXT.md — Ragdoll Rift handoff (Week 6 done, Week 7 playtest prep)
+# OPENCODE_CONTEXT.md — Ragdoll Rift handoff (Week 7 closed as deviation, Week 8 closed `2026-12-06`)
 
 > Written 2026-12-05 so another agent (opencode) can continue while the Antigravity `/teamwork` quota recovers.
 > Read this file first, then `Context.md` (spec, source of truth) and `Lộ trình.md` (roadmap). Reply in Vietnamese to the user.
@@ -6,13 +6,13 @@
 ## 1. Project
 - **Ragdoll Rift** (formerly "Wobble Brawl: Rogue Arena"): 2D ragdoll-physics roguelite brawler for **CrazyGames** (web, desktop + mobile).
 - Stack (locked): TypeScript strict + Vite (`base: './'`), `pixi.js` v8, `planck` (Box2D), `howler`, Cloudflare Worker + D1 telemetry. **No Matter.js.**
-- **Repo**: `https://github.com/trnhatminh2007-cmyk/ragdoll-rift.git`, branch `main`, last pushed commit `6135a69` (end of Week 6).
+- **Repo**: `https://github.com/trnhatminh2007-cmyk/ragdoll-rift.git`, branch `main`, last pushed commit `6f63adc` (end of Week 7).
 - Live telemetry Worker: `https://wobble-brawl-telemetry.wobble-brawl.workers.dev` (D1 `wobble_brawl_telemetry`).
 
 ## 2. Hard rules from the user (never break)
-1. **Work one week at a time.** Move to the next week only when every task of the current week is done, error-free and working. Week 7 (blind playtest 1) is the current phase — run the tests, don't start Week 8 code.
+1. **Work one week at a time.** Move to the next week only when every task of the current week is done, error-free and working. Week 9 (telemetry + CrazyManager SDK v3 + final QA + submission assets) is the next phase; start it only when the user asks.
 2. Stop at each week gate and wait for the user to playtest and say **"go chốt tuần N"**. Only then: update `Context.md` §0 phase, tick `Lộ trình.md`, run `trail build`, commit, push.
-3. **Week 6 is closed and pushed** (`6135a69`). Don't touch `Context.md` §0 until Week 7 is signed off.
+3. **Week 7 is closed as a recorded deviation** (`6f63adc`): the 6–8 blind-tester gate was never run. Do not claim the Playtest 1 gate passed; `playtests/week7_feedback.md` §11 records it. Week 8 work is uncommitted until the user says "go chốt tuần 8".
 4. Scope lock: max **16 upgrade cards**, EN-only strings, no online multiplayer, new ideas go to `BACKLOG.md`.
 5. Keep answers short. Give file links. Don't dump long logs.
 
@@ -30,7 +30,11 @@ src/main.ts                  boot, fixed-step loop, wires systems
 src/config/constants.ts      all tuning + archetypes + card/boss constants
 src/config/strings.ts        EN UI strings
 src/core/                    PhysicsWorld, RagdollFactory, InputManager, FixedTimestep, ObjectPool
-src/gameplay/                WaveManager, WaveTypes, WeaponSystem, UpgradeSystem
+src/gameplay/                WaveManager, WaveTypes, WeaponSystem, UpgradeSystem, MetaProgression
+src/platform/SaveStorage.ts  safe localStorage adapter (CrazyGames SDK.data deferred to Week 9)
+src/config/settings.ts       Week 8 accessibility settings + key remap validation
+src/ui/MetaShopModal.ts      Week 8 meta shop (4 stats x 5 levels, 6 weapons, try-before-buy)
+src/ui/SettingsModal.ts      Week 8 colorblind / SFX / BGM / mute / key remap UI
 src/audio/AudioManager.ts    Howler wrapper (outside core/gameplay)
 src/scenes/ArenaScene.ts     PixiJS render, HUD, VFX
 src/ui/DraftModal.ts         Week 5 card draft modal (PixiJS)
@@ -47,8 +51,9 @@ Trailcode is installed: prefer `trail ask "<question>" --source`, `trail skeleto
 | Week | Status |
 |---|---|
 | 1–6 | Done, user signed off, pushed (`6135a69`) |
-| **7 Playtest 1** | **Current phase** — prep done, recruiting/execution in progress |
-| 8+ | Not started (SDK, launch — see `Lộ trình.md`) |
+| 7 Playtest 1 | Closed as **deviation** (`6f63adc`); gate data still unproven |
+| **8 Meta + Accessibility** | ✅ Closed `2026-12-06` — meta shop, accessibility, Playtest 1 fixes, CrazyGames-quality pass |
+| 9+ | Not started (SDK, launch — see `Lộ trình.md`) |
 
 ### Week 6 scope (closed)
 - Local 2P: P2 keyboard (Arrows + Enter), Versus Best-of-3 (`DuelManager`), Co-op Survival, shared screen, mode select 1P/Versus/Co-op, 2P hidden on touch-only devices.
@@ -57,7 +62,7 @@ Trailcode is installed: prefer `trail ask "<question>" --source`, `trail skeleto
 - Mobile: touch drag-aim now snaps to the nearest enemy within ±12° (`AIM_ASSIST_MAX_RAD`).
 - Verified `2026-12-05`: `typecheck` + `typecheck:worker` clean, `vitest` **14 files / 104 tests**, `build` **762 kB**, live Versus/Co-op/1P smoke tests, 0 console errors.
 
-### Week 7 prep (in progress)
+### Week 7 prep (closed as deviation)
 - [x] `playtests/week7_feedback.md` template (roster, per-session metrics, gate table, complaints/praise, fix plan).
 - [x] `playtests/week7_script.md` 15-minute facilitator script (60 s no-rules window, First Input Latency, verbatim questions).
 - [x] `playtests/recruit_post.md` VN/EN recruiting copy + host steps (Netlify Drop / itch.io).
@@ -67,6 +72,19 @@ Trailcode is installed: prefer `trail ask "<question>" --source`, `trail skeleto
 - [ ] Recruit 6–8 testers (4 desktop, 2–4 mobile, not close friends) — user task. If fewer, run a 3–4 tester mini-playtest and mark the deviation in the log.
 - [ ] Execute sessions, fill the log, run the Gate Decision (≥ 50% Yes, Wave 1–2 dropout < 45%, latency ≤ 5 s).
 - Verified `2026-12-05`: `typecheck` + `typecheck:worker` clean, `vitest` **18 files / 120 tests**, `build` **775 kB**, production preview `?play=1p&playtest=1` shows the Playtest-log button from the first frame, HP stays 100 through the 3s grace window, rotate overlay toggles under forced portrait+touch, `?touch=1` shows the fixed ATTACK/JUMP buttons, 0 console errors.
+
+### Week 8 scope (✅ closed `2026-12-06`)
+- **Meta shop** `src/gameplay/MetaProgression.ts` + `src/ui/MetaShopModal.ts`: 4 permanent stats (Max HP, Swing Force, Stun Resist, Gold Gain) x 5 levels with rising costs; 6 weapons (3 starters free, `frying_pan` 200, `laser_sword` 350, `grenade_launcher` 600); try-before-you-buy grants one trial run immediately (real rewarded ad wired in Week 9).
+- **Persistence** `src/platform/SaveStorage.ts`: safe `localStorage` adapter with versioned keys; `MetaProgression` itself is pure (raw string in/out), real `CrazyGames.SDK.data` wiring deferred to Week 9.
+- **Accessibility** `src/config/settings.ts` + `src/ui/SettingsModal.ts`: colorblind palettes (default/deuteranopia/tritanopia), separate SFX/BGM sliders, master mute, desktop key remap that rejects reserved `B`/`O`/`1–6` and duplicate bindings.
+- **Playtest 1 fixes**: B5 spawn moved to open pocket (`PLAYER_SPAWN_X_M = 4.0`, co-op `2.0`, versus `26.0`) plus `PLAYER_JUMP_IMPULSE` 84 → 88; B6 gold/XP HUD, damaged-only enemy HP bars (border + redraw fix), i-frame alpha blink, 6 s onboarding hint; B7 swing-speed damage bonus capped at +25% and impact smoke reduced to 1–2 puffs at 0.38 alpha.
+- **AI-QA follow-up (2026-12-06, not gate data)**: Playtest log now reveals on `?playtest=1` from the first frame and survives clipboard denial (textarea + honest Copy status); control hints say `1-6` and mention click-to-swing; touch builds show the mobile hint instead of desktop keys; short landscape onboarding moved below the top HUD; Versus/Co-op onboarding is mode-specific; Settings mute label reads ON = muted, reserved-key (`M`, `Space`) validation + conflict message actually render, and duplicate repair no longer picks reserved `O`. Remaining P2s (Escape pause, meta gold outside shop, real-device touch) are Week 9+ / unproven.
+- **Loadout**: `WeaponSystem.setLoadout` only exposes owned/trial weapons; slot hotkeys 1–6; restart refreshes the loadout and spends the trial.
+- Tests: `tests/week8-meta-accessibility.test.ts` (16 tests) covers meta economy/save, settings normalization, loadout usability, damage cap and spawn placement.
+- **Phase 3 audio + juice (2026-12-06)**: audio regenerated at 44.1 kHz and MP3-encoded via the `audio` script (`ffmpeg-static`, dev-only): 18 files / 379,342 B, BGM is now a 45 s 24-bar loop. Six per-weapon swing SFX via `WEAPON_SWING_SFX`; new `player_hurt` / `wave_start` / `boss_spawn` / `draft_open` / `draft_pick` / `victory` / `game_over` cues with per-event throttles; `playSfx` still creates no `AudioContext` before the first gesture. HUD: Rift wave banner with per-wave titles + flavour, tiered damage numbers (light < 8 / normal / heavy >= 25 / crit), damage-ghost HP bar, coin pop, wave badge. Draft cadence pulled forward to Waves 1/3/5/7 so a run has a build before the first boss.
+- Verified `2026-12-06` (Phase 2): `typecheck` + `typecheck:worker` clean, `vitest` **19 files / 136 tests**, `build` **810 kB** (`playtests/ragdoll-rift-demo.zip` rebuilt, 724 kB).
+- Verified `2026-12-06` (Phase 3): `typecheck` + `typecheck:worker` clean, `vitest` **136/136**, `build` **3,471,771 B / 3.311 MiB**, live run requested all 18 MP3 only after the first gesture, Wave 1 clear opened the draft and `Digit1` advanced to Wave 2 at 60.1 FPS with 0 console errors/warnings.
+- Verified `2026-12-06` (Phase 4 + close): short-landscape HUD re-stacked (HP bar below the title, wave badge/gold below HP, bottom hint dropped on short landscape, pre-unlock audio prompt under the mute button), wave banner anchored below the measured dock bottom on desktop; exact screenshots in `marketing/screenshots/` (`01-1p-1280x720.jpg`, `02-2p-versus-1280x720.jpg`, `03-mobile-844x390.jpg`); `SUBMISSION_PREP.md` mobile controls synced; final `build` **3,472,232 B / 3.311 MiB**; `vitest` 136/136; `typecheck` + `typecheck:worker` clean.
 
 ### Week 5 scope (archive)
 1. **16 stackable cards** (max 3 stacks each) in `src/gameplay/UpgradeSystem.ts`:
@@ -108,7 +126,7 @@ and set `$env:GIT_TERMINAL_PROMPT="0"` (GitHub login is already cached by Git Cr
 `Lộ trình.md` has a non-ASCII name; if it ever shows as deleted run `git -c core.quotepath=false checkout HEAD -- "Lộ trình.md"`.
 
 ## 7. Closing a week (only after the user says "go chốt tuần N")
-1. `Context.md` §0 `Current Phase` → next week; update the phase test in `tests/architecture.test.ts` (it currently expects `WEEK 7`, not `WEEK 8`).
+1. `Context.md` §0 `Current Phase` → next week; update the phase test in `tests/architecture.test.ts` (it currently expects `WEEK 8`, not `WEEK 9`).
 2. Tick the week's checklist and Phase Overview in `Lộ trình.md`.
 3. `npm run typecheck`, `npm test`, `npm run build`, `trail build`.
 4. `git add -A`, commit with `[FEAT] ...`, `git push origin main`.

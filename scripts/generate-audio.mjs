@@ -1,13 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import ffmpegPath from 'ffmpeg-static';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const OUTPUT_DIR = path.join(ROOT_DIR, 'public', 'assets', 'audio');
+const TEMP_DIR = path.join(OUTPUT_DIR, '.tmp');
 
-const SAMPLE_RATE = 16000;
+// Week 8 Phase 3: 44.1 kHz mono source, encoded to MP3 so the whole audio
+// bundle stays far below the 4 MB dist budget while every browser can decode it.
+const SAMPLE_RATE = 44100;
 const CHANNELS = 1;
 const BITS_PER_SAMPLE = 16;
 
@@ -31,6 +36,10 @@ function softClip(v) {
 
 function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+function msToSamples(ms) {
+  return Math.max(1, Math.round((ms / 1000) * SAMPLE_RATE));
 }
 
 function writeWavFile(filePath, floatSamples) {
@@ -88,16 +97,80 @@ function normalizePeak(samples, targetPeak = 0.88) {
   }
 }
 
-function generateSwingSfx() {
-  const durationSec = 0.14;
+function addNote(samples, startSec, durSec, freq, gain, opts = {}) {
+  const {
+    attackMs = 8,
+    decay = 12,
+    release = 4,
+    harmonics = 0.2,
+    waveform = 'sine',
+  } = opts;
+  const start = Math.round(startSec * SAMPLE_RATE);
+  const noteLen = Math.round(durSec * SAMPLE_RATE);
+  const attackSamples = Math.max(1, msToSamples(attackMs));
+
+  for (let k = 0; k < noteLen && start + k < samples.length; k += 1) {
+    const localT = k / SAMPLE_RATE;
+    const u = k / Math.max(1, noteLen - 1);
+    const env =
+      Math.min(1, k / attackSamples) *
+      Math.exp(-localT * decay) *
+      (1 - Math.pow(u, release));
+    const phase = 2 * Math.PI * freq * localT;
+
+    let osc = Math.sin(phase) + Math.sin(phase * 2) * harmonics;
+    if (waveform === 'square') {
+      osc = Math.sign(Math.sin(phase)) * 0.72 + Math.sin(phase * 2) * 0.18;
+    } else if (waveform === 'saw') {
+      const ph = (freq * localT) % 1;
+      osc = (2 * ph - 1) * 0.7 + Math.sin(phase) * 0.3;
+    } else if (waveform === 'triangle') {
+      osc = (2 / Math.PI) * Math.asin(Math.sin(phase));
+    }
+
+    samples[start + k] += osc * env * gain;
+  }
+}
+
+function addNoiseSwell(samples, startSec, durSec, gain, seed) {
+  const rng = createRng(seed);
+  const start = Math.round(startSec * SAMPLE_RATE);
+  const len = Math.round(durSec * SAMPLE_RATE);
+  let lp = 0;
+  for (let k = 0; k < len && start + k < samples.length; k += 1) {
+    const u = k / Math.max(1, len - 1);
+    const env = Math.sin(Math.PI * Math.pow(u, 1.4));
+    lp += 0.25 * (rng() * 2 - 1 - lp);
+    samples[start + k] += lp * env * gain;
+  }
+}
+
+/**
+ * Weapon whoosh. Each weapon passes its own pitch sweep / brightness so the
+ * six starter weapons read differently with the audio off.
+ */
+function generateSwingSfx(opts) {
+  const {
+    seed,
+    durationSec,
+    startFreq,
+    endFreq,
+    brightness,
+    toneGain,
+    thumpGain = 0,
+    metallic = 0,
+    saw = false,
+  } = opts;
   const len = Math.round(durationSec * SAMPLE_RATE);
   const samples = new Float64Array(len);
-  const rng = createRng(101);
+  const rng = createRng(seed);
 
   let lp = 0;
   let hpPrevIn = 0;
   let hpPrevOut = 0;
   let phase = 0;
+  let sawPhase = 0;
+  let thumpPhase = 0;
 
   for (let i = 0; i < len; i += 1) {
     const u = i / (len - 1);
@@ -105,22 +178,42 @@ function generateSwingSfx() {
     const white = rng() * 2 - 1;
 
     // Band-swept air whoosh
-    const cutoff = 0.42 - 0.30 * u;
+    const cutoff = brightness * (1 - 0.62 * u) + 0.05;
     lp += cutoff * (white - lp);
-    const hp = 0.84 * (hpPrevOut + lp - hpPrevIn);
+    const hp = 0.86 * (hpPrevOut + lp - hpPrevIn);
     hpPrevIn = lp;
     hpPrevOut = hp;
 
-    // Subtle tonal pitch drop
-    const freq = 520 * Math.pow(0.32, u);
+    const freq = startFreq * Math.pow(endFreq / startFreq, u);
     phase += (2 * Math.PI * freq) / SAMPLE_RATE;
-    const tone = Math.sin(phase) * 0.25;
+    let tone = Math.sin(phase) * toneGain;
+    if (saw) {
+      sawPhase += freq / SAMPLE_RATE;
+      tone += (2 * (sawPhase % 1) - 1) * toneGain * 0.85;
+    } else {
+      tone += Math.sin(phase * 2) * toneGain * 0.18;
+    }
 
-    samples[i] = softClip((hp * 1.45 + tone) * env);
+    let metal = 0;
+    if (metallic > 0) {
+      metal =
+        (Math.sin(phase * 2.76) * 0.6 + Math.sin(phase * 5.4) * 0.4) *
+        metallic *
+        Math.exp(-u * 7);
+    }
+
+    let thump = 0;
+    if (thumpGain > 0) {
+      const f = 95 * Math.exp(-u * 9) + 38;
+      thumpPhase += (2 * Math.PI * f) / SAMPLE_RATE;
+      thump = Math.sin(thumpPhase) * thumpGain * Math.exp(-u * 7);
+    }
+
+    samples[i] = softClip(hp * 1.5 * env + (tone + metal) * env + thump);
   }
 
-  applyEdgeFade(samples, 32, 96);
-  normalizePeak(samples, 0.85);
+  applyEdgeFade(samples, msToSamples(2), msToSamples(10));
+  normalizePeak(samples, 0.88);
   return samples;
 }
 
@@ -156,7 +249,7 @@ function generateHitSfx() {
     samples[i] = softClip(body + sparkTone + lp * 0.75);
   }
 
-  applyEdgeFade(samples, 16, 128);
+  applyEdgeFade(samples, msToSamples(1), msToSamples(8));
   normalizePeak(samples, 0.9);
   return samples;
 }
@@ -192,39 +285,23 @@ function generateDeathSfx() {
     samples[i] = softClip((tri * 0.55 + sub * 0.35) * toneEnv + lpNoise * noiseEnv * 1.15);
   }
 
-  applyEdgeFade(samples, 24, 192);
+  applyEdgeFade(samples, msToSamples(2), msToSamples(12));
   normalizePeak(samples, 0.88);
   return samples;
 }
 
 function generatePickupSfx() {
   const durationSec = 0.26;
-  const len = Math.round(durationSec * SAMPLE_RATE);
-  const samples = new Float64Array(len);
+  const samples = new Float64Array(Math.round(durationSec * SAMPLE_RATE));
 
-  // Rising C5 - E5 - G5 - C6 chime
-  const notes = [
-    { startSec: 0.0, durSec: 0.11, freq: midiToHz(72) },
-    { startSec: 0.055, durSec: 0.11, freq: midiToHz(76) },
-    { startSec: 0.11, durSec: 0.12, freq: midiToHz(79) },
-    { startSec: 0.165, durSec: 0.095, freq: midiToHz(84) },
-  ];
+  // Rising C5 - E5 - G5 - C6 coin chime
+  addNote(samples, 0.0, 0.11, midiToHz(72), 0.46, { decay: 18 });
+  addNote(samples, 0.055, 0.11, midiToHz(76), 0.46, { decay: 18 });
+  addNote(samples, 0.11, 0.12, midiToHz(79), 0.46, { decay: 18 });
+  addNote(samples, 0.165, 0.095, midiToHz(84), 0.5, { decay: 20 });
+  addNoiseSwell(samples, 0, 0.08, 0.05, 404);
 
-  for (const note of notes) {
-    const startIdx = Math.floor(note.startSec * SAMPLE_RATE);
-    const noteLen = Math.floor(note.durSec * SAMPLE_RATE);
-    for (let k = 0; k < noteLen && startIdx + k < len; k += 1) {
-      const localT = k / SAMPLE_RATE;
-      const u = k / Math.max(1, noteLen - 1);
-      const env = Math.min(1, k / 48) * Math.exp(-localT * 18) * (1 - Math.pow(u, 4));
-      const p1 = 2 * Math.PI * note.freq * localT;
-      const p2 = 2 * Math.PI * note.freq * 2 * localT;
-      const tone = Math.sin(p1) * 0.78 + Math.sin(p2) * 0.22;
-      samples[startIdx + k] += tone * env * 0.65;
-    }
-  }
-
-  applyEdgeFade(samples, 16, 128);
+  applyEdgeFade(samples, msToSamples(1), msToSamples(8));
   normalizePeak(samples, 0.86);
   return samples;
 }
@@ -233,8 +310,8 @@ function generateUiClickSfx() {
   const durationSec = 0.07;
   const len = Math.round(durationSec * SAMPLE_RATE);
   const samples = new Float64Array(len);
-  let phase = 0;
 
+  let phase = 0;
   for (let i = 0; i < len; i += 1) {
     const t = i / SAMPLE_RATE;
     const u = i / (len - 1);
@@ -245,44 +322,184 @@ function generateUiClickSfx() {
     samples[i] = softClip(tone * env);
   }
 
-  applyEdgeFade(samples, 12, 64);
+  applyEdgeFade(samples, msToSamples(1), msToSamples(4));
   normalizePeak(samples, 0.82);
   return samples;
 }
 
-function generateBgmLoop() {
-  // 128 BPM, 8 bars of 4/4 => 32 beats => exact 15.0 seconds.
-  // 128 sixteenth-note steps * 1875 samples/step = 240,000 samples exact.
-  const totalSteps = 128;
-  const samplesPerStep = 1875;
-  const len = totalSteps * samplesPerStep;
-  const samples = new Float64Array(len);
-  const rng = createRng(707);
+function generatePlayerHurtSfx() {
+  const durationSec = 0.24;
+  const samples = new Float64Array(Math.round(durationSec * SAMPLE_RATE));
+  const rng = createRng(505);
+  let phase = 0;
+  let lp = 0;
 
-  // 8-bar progression (16 steps per bar): Am - F - C - G - Am - F - Dm - E7/G
-  const barRoots = [45, 41, 48, 43, 45, 41, 50, 43]; // A2, F2, C3, G2, A2, F2, D3, G2
+  for (let i = 0; i < samples.length; i += 1) {
+    const t = i / SAMPLE_RATE;
+    const u = i / (samples.length - 1);
+    const freq = 230 * Math.pow(0.38, u);
+    phase += (2 * Math.PI * freq) / SAMPLE_RATE;
+    const env = Math.exp(-t * 11) * (1 - u * 0.2);
+    const square = Math.sign(Math.sin(phase)) * 0.45 + Math.sin(phase) * 0.35;
+    lp += 0.35 * (rng() * 2 - 1 - lp);
+    samples[i] = softClip(square * env + lp * Math.exp(-t * 18) * 0.7);
+  }
+
+  applyEdgeFade(samples, msToSamples(1), msToSamples(10));
+  normalizePeak(samples, 0.9);
+  return samples;
+}
+
+function generateWaveStartSfx() {
+  const samples = new Float64Array(Math.round(0.9 * SAMPLE_RATE));
+  const notes = [69, 72, 76, 81];
+  for (let i = 0; i < notes.length; i += 1) {
+    addNote(samples, i * 0.085, 0.42, midiToHz(notes[i]), 0.22, {
+      decay: 5.5,
+      harmonics: 0.32,
+      attackMs: 6,
+    });
+  }
+  addNote(samples, 0.34, 0.5, midiToHz(88), 0.14, { decay: 8, harmonics: 0.4 });
+  addNoiseSwell(samples, 0.0, 0.36, 0.12, 606);
+
+  applyEdgeFade(samples, msToSamples(2), msToSamples(30));
+  normalizePeak(samples, 0.82);
+  return samples;
+}
+
+function generateBossSpawnSfx() {
+  const durationSec = 0.95;
+  const samples = new Float64Array(Math.round(durationSec * SAMPLE_RATE));
+  const rng = createRng(707);
+  let phase = 0;
+  let subPhase = 0;
+  let lp = 0;
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const t = i / SAMPLE_RATE;
+    const u = i / (samples.length - 1);
+    const freq = 58 * Math.pow(0.72, u);
+    phase += (2 * Math.PI * freq) / SAMPLE_RATE;
+    subPhase += (2 * Math.PI * freq * 0.5) / SAMPLE_RATE;
+    const env = Math.min(1, t * 9) * (1 - Math.pow(u, 2.4));
+    const saw = (2 * ((freq * t) % 1) - 1) * 0.45;
+    const growl = Math.sin(phase) * 0.4 + saw + Math.sin(subPhase) * 0.5;
+    lp += 0.18 * (rng() * 2 - 1 - lp);
+    samples[i] = softClip(growl * env + lp * env * 0.5);
+  }
+
+  // Opening impact
+  addNote(samples, 0.0, 0.28, midiToHz(33), 0.5, { decay: 9, waveform: 'triangle' });
+
+  applyEdgeFade(samples, msToSamples(2), msToSamples(60));
+  normalizePeak(samples, 0.9);
+  return samples;
+}
+
+function generateDraftOpenSfx() {
+  const samples = new Float64Array(Math.round(0.55 * SAMPLE_RATE));
+  addNote(samples, 0.0, 0.3, midiToHz(72), 0.24, { decay: 7, harmonics: 0.3 });
+  addNote(samples, 0.09, 0.3, midiToHz(76), 0.24, { decay: 7, harmonics: 0.3 });
+  addNote(samples, 0.18, 0.34, midiToHz(79), 0.26, { decay: 7, harmonics: 0.3 });
+  addNoiseSwell(samples, 0.0, 0.2, 0.06, 808);
+  applyEdgeFade(samples, msToSamples(2), msToSamples(20));
+  normalizePeak(samples, 0.78);
+  return samples;
+}
+
+function generateDraftPickSfx() {
+  const samples = new Float64Array(Math.round(0.34 * SAMPLE_RATE));
+  addNote(samples, 0.0, 0.16, midiToHz(79), 0.3, { decay: 11, harmonics: 0.35 });
+  addNote(samples, 0.075, 0.22, midiToHz(84), 0.3, { decay: 11, harmonics: 0.35 });
+  applyEdgeFade(samples, msToSamples(1), msToSamples(12));
+  normalizePeak(samples, 0.84);
+  return samples;
+}
+
+function generateVictorySfx() {
+  const samples = new Float64Array(Math.round(1.6 * SAMPLE_RATE));
+  const notes = [69, 72, 76, 81, 84, 88];
+  for (let i = 0; i < notes.length; i += 1) {
+    addNote(samples, i * 0.12, 0.7, midiToHz(notes[i]), 0.2, {
+      decay: 3.8,
+      harmonics: 0.35,
+    });
+  }
+  addNoiseSwell(samples, 0.1, 0.5, 0.08, 909);
+  applyEdgeFade(samples, msToSamples(2), msToSamples(40));
+  normalizePeak(samples, 0.84);
+  return samples;
+}
+
+function generateGameOverSfx() {
+  const samples = new Float64Array(Math.round(1.25 * SAMPLE_RATE));
+  const notes = [64, 60, 57, 52];
+  for (let i = 0; i < notes.length; i += 1) {
+    addNote(samples, i * 0.2, 0.65, midiToHz(notes[i]), 0.26, {
+      decay: 3.4,
+      harmonics: 0.25,
+      waveform: 'triangle',
+    });
+  }
+  applyEdgeFade(samples, msToSamples(2), msToSamples(40));
+  normalizePeak(samples, 0.86);
+  return samples;
+}
+
+/**
+ * 24-bar / 45-second loop at 128 BPM. The 8-bar progression runs three times
+ * with a different melody on each pass so a long run does not repeat a 15s
+ * hook. The first and last 128 samples fade to zero for a click-free seam.
+ */
+function generateBgmLoop() {
+  const bpm = 128;
+  const bars = 24;
+  const stepsPerBar = 16;
+  const stepSec = 60 / bpm / 4;
+  const totalSteps = bars * stepsPerBar;
+  const len = Math.round(totalSteps * stepSec * SAMPLE_RATE);
+  const samples = new Float64Array(len);
+  const rng = createRng(1010);
+
+  // 24-bar chord map: Am - F - C - G | Am - F - Dm - E7 | ...
+  const barRoots = [
+    45, 41, 48, 43, 45, 41, 50, 43,
+    45, 41, 48, 43, 53, 48, 50, 43,
+    45, 41, 48, 43, 45, 41, 50, 43,
+  ];
   const chordThirds = [3, 4, 4, 4, 3, 4, 3, 4];
   const chordFifths = [7, 7, 7, 7, 7, 7, 7, 7];
 
-  // 16-step melody motif (MIDI offsets from A4 = 69, null = rest)
-  const melodyBarA = [0, null, 3, 5, 7, null, 5, 3, 0, null, -2, 0, 3, null, 5, null];
-  const melodyBarB = [7, null, 10, 12, 10, null, 7, 5, 3, null, 5, 3, 0, null, -2, null];
+  // 16-step melodies (MIDI offsets from A4 = 69, null = rest)
+  const melodyA = [0, null, 3, 5, 7, null, 5, 3, 0, null, -2, 0, 3, null, 5, null];
+  const melodyB = [7, null, 10, 12, 10, null, 7, 5, 3, null, 5, 3, 0, null, -2, null];
+  const melodyC = [12, null, 10, 7, 5, null, 7, 10, 12, null, 15, 12, 10, null, 7, null];
 
-  for (let step = 0; step < totalSteps; barCheck(step), step += 1) {
-    const bar = Math.floor(step / 16);
-    const stepInBar = step % 16;
+  const stepStartSample = (step) =>
+    Math.round(step * stepSec * SAMPLE_RATE);
+
+  for (let step = 0; step < totalSteps; step += 1) {
+    const bar = Math.floor(step / stepsPerBar);
+    const stepInBar = step % stepsPerBar;
     const rootMidi = barRoots[bar];
-    const stepStart = step * samplesPerStep;
+    const third = chordThirds[bar % chordThirds.length];
+    const fifth = chordFifths[bar % chordFifths.length];
+    const stepStart = stepStartSample(step);
+    const stepSamples = stepStartSample(step + 1) - stepStart;
 
     // 1) Driving arcade bass on 8th-note groove
     if (stepInBar % 2 === 0) {
       const bassMidi = stepInBar % 4 === 2 ? rootMidi + 12 : rootMidi;
       const bassFreq = midiToHz(bassMidi);
-      const bassLen = Math.floor(samplesPerStep * 1.75);
+      const bassLen = Math.floor(stepSamples * 1.75);
       for (let k = 0; k < bassLen && stepStart + k < len; k += 1) {
         const localT = k / SAMPLE_RATE;
-        const u = k / (bassLen - 1);
-        const env = Math.min(1, k / 36) * Math.exp(-localT * 7.5) * (1 - Math.pow(u, 5));
+        const u = k / Math.max(1, bassLen - 1);
+        const env =
+          Math.min(1, k / msToSamples(1.6)) *
+          Math.exp(-localT * 7.5) *
+          (1 - Math.pow(u, 5));
         const osc =
           (2 / Math.PI) * Math.asin(Math.sin(2 * Math.PI * bassFreq * localT)) * 0.72 +
           Math.sin(2 * Math.PI * bassFreq * 0.5 * localT) * 0.28;
@@ -291,31 +508,38 @@ function generateBgmLoop() {
     }
 
     // 2) Chiptune arpeggio shimmer on 16th steps
-    const arpOffsets = [0, chordThirds[bar], chordFifths[bar], 12];
+    const arpOffsets = [0, third, fifth, 12];
     const arpMidi = rootMidi + 12 + arpOffsets[stepInBar % 4];
     const arpFreq = midiToHz(arpMidi);
-    const arpLen = Math.floor(samplesPerStep * 0.85);
+    const arpLen = Math.floor(stepSamples * 0.85);
     for (let k = 0; k < arpLen && stepStart + k < len; k += 1) {
       const localT = k / SAMPLE_RATE;
-      const u = k / (arpLen - 1);
-      const env = Math.min(1, k / 24) * Math.exp(-localT * 14) * (1 - u);
+      const u = k / Math.max(1, arpLen - 1);
+      const env =
+        Math.min(1, k / msToSamples(1.1)) *
+        Math.exp(-localT * 14) *
+        (1 - u);
       const p = (arpFreq * localT) % 1;
       const pulse = p < 0.25 ? 0.8 : -0.8;
-      const smooth = Math.sin(2 * Math.PI * arpFreq * localT) * 0.55 + pulse * 0.2;
+      const smooth =
+        Math.sin(2 * Math.PI * arpFreq * localT) * 0.55 + pulse * 0.2;
       samples[stepStart + k] += smooth * env * 0.16;
     }
 
-    // 3) Lead melody
-    const motif = bar % 2 === 0 ? melodyBarA : melodyBarB;
+    // 3) Lead melody, rotating A / B / C every bar
+    const motif = bar % 3 === 0 ? melodyA : bar % 3 === 1 ? melodyB : melodyC;
     const offset = motif[stepInBar];
     if (offset !== null) {
       const leadMidi = 69 + offset;
       const leadFreq = midiToHz(leadMidi);
-      const leadLen = Math.floor(samplesPerStep * 1.65);
+      const leadLen = Math.floor(stepSamples * 1.65);
       for (let k = 0; k < leadLen && stepStart + k < len; k += 1) {
         const localT = k / SAMPLE_RATE;
-        const u = k / (leadLen - 1);
-        const env = Math.min(1, k / 48) * Math.exp(-localT * 6.0) * (1 - Math.pow(u, 4));
+        const u = k / Math.max(1, leadLen - 1);
+        const env =
+          Math.min(1, k / msToSamples(2.2)) *
+          Math.exp(-localT * 6.0) *
+          (1 - Math.pow(u, 4));
         const phase = 2 * Math.PI * leadFreq * localT;
         const osc =
           (2 / Math.PI) * Math.asin(Math.sin(phase)) * 0.65 +
@@ -325,43 +549,89 @@ function generateBgmLoop() {
       }
     }
 
-    // 4) Light arcade drums (kick on 0, 8; snare on 4, 12; closed hat on off-8ths)
-    if (stepInBar === 0 || stepInBar === 8 || (bar % 2 === 1 && stepInBar === 10)) {
-      const kickLen = Math.floor(samplesPerStep * 1.1);
+    // 4) Light arcade drums
+    if (
+      stepInBar === 0 ||
+      stepInBar === 8 ||
+      (bar % 2 === 1 && stepInBar === 10)
+    ) {
+      const kickLen = Math.floor(stepSamples * 1.1);
       let kPhase = 0;
       for (let k = 0; k < kickLen && stepStart + k < len; k += 1) {
         const localT = k / SAMPLE_RATE;
-        const u = k / (kickLen - 1);
+        const u = k / Math.max(1, kickLen - 1);
         const f = 145 * Math.exp(-localT * 32) + 46;
         kPhase += (2 * Math.PI * f) / SAMPLE_RATE;
-        const env = Math.min(1, k / 16) * Math.exp(-localT * 20) * (1 - u);
+        const env =
+          Math.min(1, k / msToSamples(0.8)) *
+          Math.exp(-localT * 20) *
+          (1 - u);
         samples[stepStart + k] += Math.sin(kPhase) * env * 0.36;
       }
     }
 
     if (stepInBar === 4 || stepInBar === 12) {
-      const snareLen = Math.floor(samplesPerStep * 0.85);
+      const snareLen = Math.floor(stepSamples * 0.85);
       let lp = 0;
       for (let k = 0; k < snareLen && stepStart + k < len; k += 1) {
         const localT = k / SAMPLE_RATE;
-        const u = k / (snareLen - 1);
+        const u = k / Math.max(1, snareLen - 1);
         const n = rng() * 2 - 1;
         lp += 0.55 * (n - lp);
-        const env = Math.min(1, k / 12) * Math.exp(-localT * 28) * (1 - u);
-        const body = Math.sin(2 * Math.PI * 190 * localT) * Math.exp(-localT * 35);
+        const env =
+          Math.min(1, k / msToSamples(0.7)) *
+          Math.exp(-localT * 28) *
+          (1 - u);
+        const body =
+          Math.sin(2 * Math.PI * 190 * localT) * Math.exp(-localT * 35);
         samples[stepStart + k] += (lp * 0.65 + body * 0.35) * env * 0.22;
       }
     } else if (stepInBar % 2 === 1) {
-      const hatLen = Math.floor(samplesPerStep * 0.35);
+      const hatLen = Math.max(1, Math.floor(stepSamples * 0.35));
       let prev = 0;
       for (let k = 0; k < hatLen && stepStart + k < len; k += 1) {
         const localT = k / SAMPLE_RATE;
-        const u = k / (hatLen - 1);
+        const u = k / Math.max(1, hatLen - 1);
         const n = rng() * 2 - 1;
         const hp = n - prev;
         prev = n;
         const env = Math.exp(-localT * 72) * (1 - u);
         samples[stepStart + k] += hp * env * 0.08;
+      }
+    }
+
+    // 5) Sustained pad at the top of each bar, quiet but wide.
+    if (stepInBar === 0) {
+      const padLen = Math.floor(stepSamples * stepsPerBar * 0.96);
+      const padNotes = [rootMidi + 12, rootMidi + 12 + third, rootMidi + 12 + fifth];
+      for (const midi of padNotes) {
+        const freq = midiToHz(midi);
+        for (let k = 0; k < padLen && stepStart + k < len; k += 1) {
+          const localT = k / SAMPLE_RATE;
+          const u = k / Math.max(1, padLen - 1);
+          const env =
+            Math.min(1, k / msToSamples(120)) *
+            Math.exp(-localT * 0.55) *
+            (1 - Math.pow(u, 2));
+          const phase = 2 * Math.PI * freq * localT;
+          samples[stepStart + k] +=
+            (Math.sin(phase) * 0.6 + Math.sin(phase * 2) * 0.18) * env * 0.045;
+        }
+      }
+    }
+
+    // 6) Crash on every 8-bar boundary.
+    if (stepInBar === 0 && bar % 8 === 0) {
+      const crashLen = Math.floor(stepSamples * 5);
+      let prev = 0;
+      for (let k = 0; k < crashLen && stepStart + k < len; k += 1) {
+        const localT = k / SAMPLE_RATE;
+        const u = k / Math.max(1, crashLen - 1);
+        const n = rng() * 2 - 1;
+        const hp = n - prev;
+        prev = n;
+        const env = Math.exp(-localT * 3.2) * (1 - u);
+        samples[stepStart + k] += hp * env * 0.12;
       }
     }
   }
@@ -371,41 +641,176 @@ function generateBgmLoop() {
   }
 
   // Smooth zero-crossing seam at loop start/end so looping has zero click
-  applyEdgeFade(samples, 128, 128);
+  applyEdgeFade(samples, msToSamples(3), msToSamples(3));
   normalizePeak(samples, 0.72);
   return samples;
 }
 
-function barCheck() {
-  // No-op helper kept out of hot inner loops
+function encodeMp3(wavPath, mp3Path, bitrate) {
+  if (ffmpegPath === null) {
+    throw new Error('ffmpeg-static did not provide a binary for this platform');
+  }
+  execFileSync(
+    ffmpegPath,
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      wavPath,
+      '-codec:a',
+      'libmp3lame',
+      '-b:a',
+      bitrate,
+      '-ar',
+      String(SAMPLE_RATE),
+      '-ac',
+      String(CHANNELS),
+      '-map_metadata',
+      '-1',
+      mp3Path,
+    ],
+    { stdio: ['ignore', 'ignore', 'pipe'] },
+  );
 }
+
+const SPECS = [
+  {
+    filename: 'swing_knight_sword.mp3',
+    bitrate: '96k',
+    generator: () =>
+      generateSwingSfx({
+        seed: 101,
+        durationSec: 0.16,
+        startFreq: 760,
+        endFreq: 210,
+        brightness: 0.46,
+        toneGain: 0.26,
+      }),
+  },
+  {
+    filename: 'swing_war_hammer.mp3',
+    bitrate: '96k',
+    generator: () =>
+      generateSwingSfx({
+        seed: 102,
+        durationSec: 0.24,
+        startFreq: 380,
+        endFreq: 82,
+        brightness: 0.3,
+        toneGain: 0.18,
+        thumpGain: 0.55,
+      }),
+  },
+  {
+    filename: 'swing_long_spear.mp3',
+    bitrate: '96k',
+    generator: () =>
+      generateSwingSfx({
+        seed: 103,
+        durationSec: 0.14,
+        startFreq: 1080,
+        endFreq: 560,
+        brightness: 0.72,
+        toneGain: 0.34,
+      }),
+  },
+  {
+    filename: 'swing_frying_pan.mp3',
+    bitrate: '96k',
+    generator: () =>
+      generateSwingSfx({
+        seed: 104,
+        durationSec: 0.19,
+        startFreq: 620,
+        endFreq: 340,
+        brightness: 0.5,
+        toneGain: 0.2,
+        metallic: 0.55,
+      }),
+  },
+  {
+    filename: 'swing_laser_sword.mp3',
+    bitrate: '96k',
+    generator: () =>
+      generateSwingSfx({
+        seed: 105,
+        durationSec: 0.17,
+        startFreq: 1500,
+        endFreq: 180,
+        brightness: 0.36,
+        toneGain: 0.3,
+        saw: true,
+      }),
+  },
+  {
+    filename: 'swing_grenade_launcher.mp3',
+    bitrate: '96k',
+    generator: () =>
+      generateSwingSfx({
+        seed: 106,
+        durationSec: 0.28,
+        startFreq: 260,
+        endFreq: 60,
+        brightness: 0.26,
+        toneGain: 0.16,
+        thumpGain: 0.75,
+      }),
+  },
+  { filename: 'hit.mp3', bitrate: '96k', generator: generateHitSfx },
+  { filename: 'death.mp3', bitrate: '96k', generator: generateDeathSfx },
+  { filename: 'pickup.mp3', bitrate: '96k', generator: generatePickupSfx },
+  { filename: 'player_hurt.mp3', bitrate: '96k', generator: generatePlayerHurtSfx },
+  { filename: 'ui_click.mp3', bitrate: '96k', generator: generateUiClickSfx },
+  { filename: 'wave_start.mp3', bitrate: '96k', generator: generateWaveStartSfx },
+  { filename: 'boss_spawn.mp3', bitrate: '96k', generator: generateBossSpawnSfx },
+  { filename: 'draft_open.mp3', bitrate: '96k', generator: generateDraftOpenSfx },
+  { filename: 'draft_pick.mp3', bitrate: '96k', generator: generateDraftPickSfx },
+  { filename: 'victory.mp3', bitrate: '96k', generator: generateVictorySfx },
+  { filename: 'game_over.mp3', bitrate: '96k', generator: generateGameOverSfx },
+  { filename: 'bgm.mp3', bitrate: '48k', generator: generateBgmLoop },
+];
+
+const LEGACY_WAVS = [
+  'swing.wav',
+  'hit.wav',
+  'death.wav',
+  'pickup.wav',
+  'ui_click.wav',
+  'bgm.wav',
+];
 
 function main() {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+  fs.rmSync(TEMP_DIR, { recursive: true, force: true });
+  fs.mkdirSync(TEMP_DIR, { recursive: true });
 
-  const specs = [
-    { filename: 'swing.wav', generator: generateSwingSfx },
-    { filename: 'hit.wav', generator: generateHitSfx },
-    { filename: 'death.wav', generator: generateDeathSfx },
-    { filename: 'pickup.wav', generator: generatePickupSfx },
-    { filename: 'ui_click.wav', generator: generateUiClickSfx },
-    { filename: 'bgm.wav', generator: generateBgmLoop },
-  ];
+  for (const name of LEGACY_WAVS) {
+    fs.rmSync(path.join(OUTPUT_DIR, name), { force: true });
+  }
 
-  let totalBytes = 0;
-  for (const spec of specs) {
+  let wavBytes = 0;
+  let mp3Bytes = 0;
+
+  for (const spec of SPECS) {
     const samples = spec.generator();
-    const outPath = path.join(OUTPUT_DIR, spec.filename);
-    const bytes = writeWavFile(outPath, samples);
-    totalBytes += bytes;
+    const wavPath = path.join(TEMP_DIR, `${spec.filename}.wav`);
+    const mp3Path = path.join(OUTPUT_DIR, spec.filename);
+    wavBytes += writeWavFile(wavPath, samples);
+    encodeMp3(wavPath, mp3Path, spec.bitrate);
+    const bytes = fs.statSync(mp3Path).size;
+    mp3Bytes += bytes;
     const durationSec = (samples.length / SAMPLE_RATE).toFixed(3);
     console.log(
-      `${spec.filename}: ${bytes} bytes (${(bytes / 1024).toFixed(2)} KB), ${durationSec}s @ ${SAMPLE_RATE}Hz 16-bit mono`,
+      `${spec.filename}: ${bytes} bytes (${(bytes / 1024).toFixed(2)} KB), ${durationSec}s @ ${SAMPLE_RATE}Hz ${spec.bitrate}`,
     );
   }
 
+  fs.rmSync(TEMP_DIR, { recursive: true, force: true });
+
   console.log(
-    `Total audio size: ${totalBytes} bytes (${(totalBytes / 1024).toFixed(2)} KB / ${(totalBytes / (1024 * 1024)).toFixed(3)} MB)`,
+    `Source WAV: ${(wavBytes / (1024 * 1024)).toFixed(2)} MB -> MP3: ${mp3Bytes} bytes (${(mp3Bytes / 1024).toFixed(2)} KB / ${(mp3Bytes / (1024 * 1024)).toFixed(3)} MB)`,
   );
 }
 

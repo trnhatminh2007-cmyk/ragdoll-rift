@@ -238,8 +238,15 @@ export class PlaytestLog {
     this.collectRevealed = true;
 
     const wrap = document.createElement('div');
+    // Touch builds keep the QA button in the top-right: the bottom-right is
+    // where ATTACK/JUMP live, so a bottom-anchored button ate gameplay taps.
+    // 96px clears the in-canvas mute pill (top-right) without covering it.
+    const placement =
+      detectPlaytestDevice() === 'touch'
+        ? 'right:10px;top:96px;'
+        : 'right:10px;bottom:118px;';
     wrap.style.cssText =
-      'position:fixed;right:10px;bottom:10px;z-index:2147483000;font:12px/1.4 ui-monospace,monospace;color:#dff;';
+      `position:fixed;${placement}z-index:2147483000;font:12px/1.4 ui-monospace,monospace;color:#dff;`;
 
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -280,10 +287,15 @@ export class PlaytestLog {
       }
     });
     copy.addEventListener('click', () => {
-      textarea.value = this.toText();
+      const text = this.toText();
+      textarea.value = text;
       textarea.select();
-      void copyText(this.toText());
-      copy.textContent = 'Copied';
+      copy.textContent = 'Copying...';
+      void copyText(text).then((ok) => {
+        // Clipboard API needs a secure context and permission; when the browser
+        // denies it, the textarea is already selected for a manual Ctrl+C.
+        copy.textContent = ok ? 'Copied' : 'Select the text, then Ctrl+C';
+      });
     });
 
     panel.append(caption, textarea, copy);
@@ -382,6 +394,9 @@ export function installPlaytestLog(
     label: options.label ?? params.get('label') ?? 'unlabeled',
     build: options.build ?? params.get('build') ?? 'dev',
   });
+  // Make the log discoverable from the first frame: testers often close the tab
+  // right after a run instead of pressing F9, and some never reach gameover.
+  log.revealCollectUi();
 
   const onPageHide = (): void => {
     if (log.getSummary().endReason === null) {
@@ -424,12 +439,50 @@ export function installPlaytestLog(
   };
 }
 
-function copyText(text: string): Promise<string> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard) {
-    return navigator.clipboard.writeText(text).then(() => text);
+function copyText(text: string): Promise<boolean> {
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard !== undefined &&
+    navigator.clipboard !== null &&
+    typeof navigator.clipboard.writeText === 'function'
+  ) {
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => copyTextFallback(text),
+    );
   }
-  if (typeof console !== 'undefined') {
+  return Promise.resolve(copyTextFallback(text));
+}
+
+/**
+ * Clipboard API is unavailable on insecure origins and can be denied by
+ * permissions. A selected textarea + execCommand still works in those cases;
+ * if even that fails, log the text so a facilitator can copy it from devtools.
+ */
+function copyTextFallback(text: string): boolean {
+  if (typeof document === 'undefined' || document.body === null) {
+    if (typeof console !== 'undefined') {
+      console.info(text);
+    }
+    return false;
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', 'true');
+  area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+  document.body.appendChild(area);
+  let ok = false;
+  try {
+    area.select();
+    ok =
+      typeof document.execCommand === 'function' &&
+      document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  if (!ok && typeof console !== 'undefined') {
     console.info(text);
   }
-  return Promise.resolve(text);
+  return ok;
 }

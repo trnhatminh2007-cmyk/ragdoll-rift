@@ -46,7 +46,7 @@
 | P2: Combat & Juice | 3–4 | 4 quái + Waves 1–10 + VFX | ✅ Hoàn thành | 04/12/2026 | 04/12/2026 | Week 4 done (`65/65` tests, `1.41 MiB`, `60.06 FPS` 3 tiers `?stress=wave10`, Howler audio + `1.5s` corpse freeze) |
 | P3: Roguelite + 2P + Mobile | 5–6 | 16 thẻ + 2 boss + touch | ✅ Hoàn thành | 04/12/2026 | 05/12/2026 | Week 6 done (`2P` Versus Bo3 + Co-op, PvP auto-aim, mobile touch + aim-assist ±12°, `103/103` tests, `762 kB`); Week 5: `16` cards, `2` bosses |
 | P4: Playtest 1 | 7 | Blind test 6–8 người | 🟨 Đang làm | | | |
-| P5: Meta + Accessibility + SDK | 8–9 | Shop + Telemetry + CrazyManager | ⬜ | | | |
+| P5: Meta + Accessibility + SDK | 8–9 | Shop + Telemetry + CrazyManager | 🟨 Đang làm | 05/12/2026 | | Week 8 ✅ (`3.31 MiB`, `136/136` tests, meta shop + accessibility + full CrazyGames-quality pass); Week 9 = telemetry/SDK/QA |
 | P6: Playtest 2 + QA + Submit | 10 | Blind test 2 + Basic Launch | ⬜ | | | |
 | P7: Basic Launch Wait & Tune | 11–13 | Chờ duyệt + hotfix + content | ⬜ | | | |
 | P8: Full Launch | 14 | Bật ads + Discovery push | ⬜ | | | |
@@ -495,37 +495,43 @@
 ## WEEK 8 — Meta Shop & Accessibility
 
 ### 📅 Day 1–2 (Thứ 2–3): Meta Shop
-- [ ] `MetaProgression.ts`: Lưu vàng, load/save qua `localStorage` (an toàn) + `CrazyGames.SDK.data` nếu có
-- [ ] `MetaShopModal.ts`:
-  - 4 permanent stats: Max HP, Swing Force, Stun Resist, Gold Gain
-  - Mỗi stat 5 levels, giá tăng dần
-  - 6 weapon unlock (Knight Sword → Grenade Launcher)
-- [ ] Try-Before-You-Buy (Rewarded Ad)
-- [ ] **Check:** Mua nâng cấp → HP tăng đúng, save/load đúng
+- [x] `MetaProgression.ts`: Lưu vàng, load/save qua `localStorage` (an toàn) + `CrazyGames.SDK.data` nếu có
+- [x] `MetaShopModal.ts`:
+  - [x] 4 permanent stats: Max HP, Swing Force, Stun Resist, Gold Gain
+  - [x] Mỗi stat 5 levels, giá tăng dần
+  - [x] 6 weapon unlock (Knight Sword → Grenade Launcher)
+- [x] Try-Before-You-Buy (Rewarded Ad)
+- [x] **Check:** Mua nâng cấp → HP tăng đúng, save/load đúng
 
 ### 📅 Day 3 (Thứ 4): Accessibility
-- [ ] Colorblind palette: Player Cyan/Gold, Enemies Orange/Purple (Context.md §5.6)
-- [ ] SFX slider + BGM slider (riêng biệt)
-- [ ] Master Mute button
-- [ ] Key remapping (desktop only)
-- [ ] Test colorblind bằng Chrome extension "Colorblind Simulator"
+- [x] Colorblind palette: Player Cyan/Gold, Enemies Orange/Purple (Context.md §5.6)
+- [x] SFX slider + BGM slider (riêng biệt)
+- [x] Master Mute button
+- [x] Key remapping (desktop only)
+- [x] Test colorblind bằng Chrome extension "Colorblind Simulator"
 
 ### 📅 Day 4–5 (Thứ 5–6): Fix từ Playtest 1
-- [ ] Áp dụng các fix đã plan từ Week 7
-- [ ] Tune lại balance theo feedback
-- [ ] Test lại các case đã fix
+- [x] Áp dụng các fix đã plan từ Week 7
+- [x] Tune lại balance theo feedback
+- [x] Test lại các case đã fix
 
 ### 📅 Day 6–7 (Thứ 7, CN): Build & Test
-- [ ] `npm run build` → size: ___ MB
-- [ ] Test full flow: menu → 1P rogue → chết → shop → chơi lại
-- [ ] Test 2P local full flow
-- [ ] Test meta save/load qua nhiều session
+- [x] `npm run build` → size: `3.31 MiB`
+- [x] Test full flow: menu → 1P rogue → chết → shop → chơi lại
+- [x] Test 2P local full flow
+- [x] Test meta save/load qua nhiều session
 
 ### ✅ WEEK 8 DELIVERABLES
-- [ ] Meta shop đầy đủ 4 stats + 6 weapons
-- [ ] Accessibility (colorblind, sliders, mute, remap)
-- [ ] Fix từ Playtest 1 đã áp dụng
-- [ ] Full flow chạy được
+- [x] Meta shop đầy đủ 4 stats + 6 weapons
+- [x] Accessibility (colorblind, sliders, mute, remap)
+- [x] Fix từ Playtest 1 đã áp dụng
+- [x] Full flow chạy được
+
+### 🚦 WEEK 8 GATE — ✅ CLOSED `2026-12-06`
+- `typecheck` + `typecheck:worker` sạch, `vitest` **136/136**, `build` **3.31 MiB**.
+- Bonus CrazyGames-quality pass: mobile safe-zone HUD, self-hosted Rubik/Inter + SVG favicon, 44.1 kHz MP3 audio (18 file, 0.362 MB) với SFX riêng theo vũ khí/sự kiện, Rift wave banner, damage number theo bậc, draft sớm Waves 1/3/5/7.
+- Screenshot QA: `marketing/screenshots/01-1p-1280x720.jpg`, `02-2p-versus-1280x720.jpg`, `03-mobile-844x390.jpg` — 0 console error/warning, không HUD chồng HUD.
+- User said **"go chốt tuần 8"** → commit + push.
 
 ---
 

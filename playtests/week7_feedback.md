@@ -119,9 +119,9 @@ Mục tiêu: 4 desktop + 2–4 mobile, không phải bạn thân.
 | B2 | Mobile portrait không chơi được | arena 208 px | **Đã vá:** overlay "Rotate Your Device" (chỉ hiện trên touch + portrait), chặn chơi | Week 7 hotfix |
 | B3 | Mobile không có nút đánh/nhảy rõ ràng | test viên bỏ cuộc | **Đã vá:** nút ATTACK + JUMP cố định (84 px) góc phải dưới; ATTACK tự aim quái gần nhất; có `?touch=1` để QA trên desktop | Week 7 hotfix |
 | B4 | Draft phím `3` + nền mờ đè chữ | không chọn được | **Đã vá:** nhận `Digit3`/`Numpad3`; backdrop alpha 0.78 → 0.92 | Week 7 hotfix |
-| B5 | Jump không lên platform | W chỉ nhích chân | Tune `PLAYER_JUMP_IMPULSE` + grounded check | Week 8 |
-| B6 | Kinh tế/HUD mù (Gold/XP, HP quái, i-frame) | review | HUD + telegraph | Week 8 |
-| B7 | Hammer 45 dmg + khói che va chạm | review | Tune damage theo swing speed, giảm VFX | Week 8 |
+| B5 | Jump không lên platform | W chỉ nhích chân | **Đã vá Week 8:** spawn dời vào khoảng trống + `PLAYER_JUMP_IMPULSE` 84 → 88; test mount bệ trái/phải pass | Week 8 |
+| B6 | Kinh tế/HUD mù (Gold/XP, HP quái, i-frame) | review | **Đã vá Week 8:** gold HUD, thanh máu quái khi mất máu, nháy alpha i-frame rõ hơn (0.4), onboarding 6s | Week 8 |
+| B7 | Hammer 45 dmg + khói che va chạm | review | **Đã vá Week 8:** cap speed damage +25% trong `WeaponSystem.ts`; smoke giảm còn 1–2 puff, alpha 0.38, đời ngắn hơn | Week 8 |
 | B8 | Nút Playtest log không hiện khi đang chơi | AI_T2 tới Wave 5 vẫn không thấy | **Đã vá:** hiện từ frame đầu (`noteReady`); F9 mở/đóng panel | Week 7 hotfix |
 | B9 | Mất HP ngay giây đầu | 100 → 98 | **Đã vá:** spawn grace 3s đầu mỗi run | Week 7 hotfix |
 | B10 | HUD vũ khí trễ 1 nhịp | `[2]` → `[3]` | **Đã vá:** cập nhật pill ngay frame đổi vũ khí | Week 7 hotfix |
@@ -133,3 +133,11 @@ Mục tiêu: 4 desktop + 2–4 mobile, không phải bạn thân.
 - Xác nhận lại: quái + boss còn kẹt bệ trái; không copy được log giữa trận; mất HP ngay giây đầu; HUD vũ khí trễ; táo nhặt không rõ.
 - Mobile/console/audio chưa kiểm được trong môi trường AI đó (không phải lỗi build).
 - Đã vá B1 (mở rộng), B8, B9, B10, B11. **Onboarding 5s + hook** vẫn để Week 8 (B6) — không thêm code Week 8 trong tuần này.
+
+## 11. Week 7 close-out — Gate deviation (ghi nhận, không phải PASS)
+
+- **Không chạy được Playtest 1 với 6–8 người thật** trong tuần 7. Không có roster, không có % "Yes" / dropout / latency thật.
+- Toàn bộ số liệu ở mục 10 là **AI smoke test / AI review**, chỉ dùng để bắt blocker; **không** đủ điều kiện tính là Gate data (Context.md §10.4–10.5).
+- Quyết định: đóng tuần 7 ở trạng thái **deviation**, chuyển sang Week 8 để làm meta shop + accessibility + fix B5–B7; Playtest 1 Gate vẫn **chưa đạt (unproven)** và phải chạy lại với người thật trước khi coi Phase 4 là xong.
+- Việc cần làm bù: tuyển tester, chạy đúng SOP §10, điền mục 1–7, rồi cập nhật lại mục 3 và Gate Decision.
+

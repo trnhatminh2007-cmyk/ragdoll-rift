@@ -40,10 +40,10 @@ export const MAX_ACTIVE_RAGDOLLS = 10;
 export const DEFAULT_DUMMY_COUNT = 3;
 export const STRESS_DUMMY_COUNT = MAX_ACTIVE_RAGDOLLS - 1;
 
-export const PLAYER_SPAWN_X_M = 6.0;
+export const PLAYER_SPAWN_X_M = 4.0;
 export const PLAYER_SPAWN_Y_M = 2.6;
-export const PLAYER2_COOP_SPAWN_X_M = 9.0;
-export const PLAYER2_VERSUS_SPAWN_X_M = 24.0;
+export const PLAYER2_COOP_SPAWN_X_M = 2.0;
+export const PLAYER2_VERSUS_SPAWN_X_M = 26.0;
 export const PLAYER2_SPAWN_Y_M = 2.6;
 export const DUMMY_SPAWN_XS_M = [18.0, 22.0, 26.0] as const;
 export const DUMMY_SPAWN_Y_M = 2.6;
@@ -126,7 +126,10 @@ export const CHEAT_STIFFNESS_TORQUE_MULT = 1.3;
 
 export const PLAYER_MOVE_SPEED_MPS = 7.5;
 export const PLAYER_MOVE_IMPULSE = 1.9;
-export const PLAYER_JUMP_IMPULSE = 84;
+// Week 8 (B5): 84 felt too weak when mounting a side platform from the floor
+// pocket. 88 gives a clearer hop while keeping the long-run sim and boss AI
+// balance stable.
+export const PLAYER_JUMP_IMPULSE = 88;
 export const JUMP_COOLDOWN_SEC = 0.15;
 
 // Weapon & Hit-Stop
@@ -191,6 +194,38 @@ export const PALETTE = {
   SPARK_COLOR: 0xfff176,
   SMOKE_COLOR: 0xeceff1,
 } as const;
+
+/**
+ * Week 8 accessibility: alternate palettes on top of the colorblind-safe
+ * default. Player stays Cyan/Gold; only the enemy team is re-hued so the two
+ * teams remain separable under the two most common color-vision deficiencies.
+ */
+export type ColorblindMode = 'default' | 'deuteranopia' | 'tritanopia';
+
+export interface FighterColorSet {
+  readonly primary: number;
+  readonly accent: number;
+  readonly outline: number;
+}
+
+export const COLORBLIND_MODE_PALETTES: Readonly<
+  Record<Exclude<ColorblindMode, 'default'>, FighterColorSet>
+> = {
+  // Red-green: shift enemies to blue + amber (never orange/purple).
+  deuteranopia: { primary: 0x1e88e5, accent: 0xffd54f, outline: 0xffffff },
+  // Blue-yellow: shift enemies to red + yellow.
+  tritanopia: { primary: 0xff5252, accent: 0xffeb3b, outline: 0xffffff },
+};
+
+export function resolveEnemyColors(
+  mode: ColorblindMode,
+  base: FighterColorSet,
+): FighterColorSet {
+  if (mode === 'default') {
+    return base;
+  }
+  return COLORBLIND_MODE_PALETTES[mode];
+}
 
 // Week 3: Enemy & Boss Archetypes
 export type EnemyArchetypeId =
@@ -443,7 +478,13 @@ export const SUPPLY_PICKUP_RADIUS_M = 1.25;
 export const MAX_ACTIVE_SUPPLY_DROPS = 3;
 
 // Week 3: Weapons & Hazard Palettes (PEGI 12, colorblind-safe, zero red blood)
-export type WeaponId = 'knight_sword' | 'war_hammer' | 'long_spear';
+export type WeaponId =
+  | 'knight_sword'
+  | 'war_hammer'
+  | 'long_spear'
+  | 'frying_pan'
+  | 'laser_sword'
+  | 'grenade_launcher';
 
 export const WEAPON_PALETTE = {
   KNIGHT_SWORD_COLOR: 0xffd54f,
@@ -452,6 +493,12 @@ export const WEAPON_PALETTE = {
   WAR_HAMMER_ACCENT: 0xffe0b2,
   LONG_SPEAR_COLOR: 0x80deea,
   LONG_SPEAR_ACCENT: 0xffffff,
+  FRYING_PAN_COLOR: 0xcfd8dc,
+  FRYING_PAN_ACCENT: 0xff8a65,
+  LASER_SWORD_COLOR: 0x7c4dff,
+  LASER_SWORD_ACCENT: 0xe1bee7,
+  GRENADE_LAUNCHER_COLOR: 0x78909c,
+  GRENADE_LAUNCHER_ACCENT: 0xffb300,
 } as const;
 
 export const HAZARD_PALETTE = {
@@ -472,7 +519,9 @@ export const HAZARD_PALETTE = {
 // Week 5: Roguelite Upgrade Cards & Draft Core
 export const MAX_UPGRADE_CARDS = 16;
 export const MAX_CARD_STACKS = 3;
-export const DRAFT_TRIGGER_WAVES: readonly number[] = [2, 4, 6, 8] as const;
+// Phase 3 pulls the first draft forward to the wave-1 clear so a run has a
+// build identity before the first boss, then keeps the same 4-pick cadence.
+export const DRAFT_TRIGGER_WAVES: readonly number[] = [1, 3, 5, 7] as const;
 export const DRAFT_CARDS_OFFERED = 3;
 export const DEFENSE_PITY_THRESHOLD = 3;
 export const MAX_REROLLS_PER_DRAFT = 1;

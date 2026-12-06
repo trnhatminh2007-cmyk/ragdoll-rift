@@ -130,7 +130,7 @@ function stepWorld(
 }
 
 describe('Week 5 Bosses, Roguelite WaveManager & Upgrade Combat Effects (M2)', () => {
-  it('triggers drafting after Waves 2, 4, 6, 8, pauses spawns/supply drops while drafting, scales bosses to 500/1500 HP, and tracks runGold/runXp', () => {
+  it('triggers drafting after Waves 1, 3, 5, 7, pauses spawns/supply drops while drafting, scales bosses to 500/1500 HP, and tracks runGold/runXp', () => {
     const upgradeSystem = new UpgradeSystem({ rng: () => 0 });
     const world = new MockWaveWorld();
     const wm = new WaveManager({
@@ -166,7 +166,7 @@ describe('Week 5 Bosses, Roguelite WaveManager & Upgrade Combat Effects (M2)', (
       expect(wm.runState).toBe('wave_clear');
       wm.update(1.6, world);
 
-      if (wave === 2 || wave === 4 || wave === 6 || wave === 8) {
+      if (wave === 1 || wave === 3 || wave === 5 || wave === 7) {
         draftWaves.push(wave);
         expect(wm.runState).toBe('drafting');
         expect(upgradeSystem.isDraftOpen()).toBe(true);
@@ -190,7 +190,7 @@ describe('Week 5 Bosses, Roguelite WaveManager & Upgrade Combat Effects (M2)', (
       }
     }
 
-    expect(draftWaves).toEqual([2, 4, 6, 8]);
+    expect(draftWaves).toEqual([1, 3, 5, 7]);
     expect(world.pickedCardCalls).toHaveLength(4);
     expect(world.appliedModifiersCount).toBe(4);
 
@@ -278,7 +278,9 @@ describe('Week 5 Bosses, Roguelite WaveManager & Upgrade Combat Effects (M2)', (
 
   it('executes boss_golem 0.5s telegraph, slam AoE + hit-stop, and charge with spike_pit leap without suiciding', () => {
     const physics = new PhysicsWorld({ mode: 'combat', rng: () => 0.5 });
-    const golem = physics.spawnEnemyFighter('boss_golem', 8.5, 3.0, 500);
+    // Week 8 spawn moved to x≈4; keep the golem inside slam trigger range.
+    const golemX = physics.player.bodies.torso.getPosition().x + 2.5;
+    const golem = physics.spawnEnemyFighter('boss_golem', golemX, 3.0, 500);
     expect(golem).not.toBeNull();
     expect(golem!.maxHp).toBe(500);
     expect(golem!.massScale).toBe(5.0);
@@ -592,8 +594,15 @@ describe('Week 5 Bosses, Roguelite WaveManager & Upgrade Combat Effects (M2)', (
     expect(physics.player.hp).toBe(130);
     expect(physics.kineticShieldReady).toBe(true);
 
-    // Spawn nearby enemy to test kinetic_shield reflect
-    const nearbyEnemy = physics.spawnEnemyFighter('slime', 7.2, 2.6, 50)!;
+    // Spawn nearby enemy to test kinetic_shield reflect. Week 8 moved the
+    // player spawn, so anchor the slime to the player instead of a fixed X.
+    const shieldPlayerX = physics.player.bodies.torso.getPosition().x;
+    const nearbyEnemy = physics.spawnEnemyFighter(
+      'slime',
+      shieldPlayerX + 1.2,
+      2.6,
+      50,
+    )!;
     const blocked = physics.damagePlayer(20, 0, 0);
     expect(blocked).toBe(false);
     expect(physics.player.hp).toBe(130);

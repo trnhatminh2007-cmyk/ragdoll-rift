@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Ragdoll Rift">
+  <defs>
+    <linearGradient id="rift" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5ce1e6" />
+      <stop offset="0.55" stop-color="#7fb8ff" />
+      <stop offset="1" stop-color="#b06cff" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#11161f" />
+  <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="#2b3648" stroke-width="2" />
+  <path
+    d="M34 7c5.2 5.8 9.4 10.2 9.4 16.2 0 5.1-4 8.3-4 13.2 0 5.2 4 8.4 9.4 11.2-9.4 1.2-16-3.2-18.2-9.2-2.4-6.9 2.6-10.3 1.6-15.6-0.8-4.4-4-7.6-6.4-10.4 2.2-2 5.4-3.6 8.2-5.4z"
+    fill="url(#rift)"
+  />
+  <circle cx="46" cy="21" r="3.6" fill="#ffd166" />
+  <circle cx="22" cy="46" r="2.4" fill="#5ce1e6" />
+</svg>

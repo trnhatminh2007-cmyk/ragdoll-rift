@@ -9,7 +9,7 @@ Facilitator: 1 người. Ghi chép: 1 người (hoặc quay màn hình + ghi tay
 - [ ] Mở link có sẵn `?play=1p&playtest=1&label=T1` (đổi `label` theo từng tester)
 - [ ] Mở sẵn tab trình duyệt, zoom 100%, tắt extension quảng cáo
 - [ ] Chuẩn bị đồng hồ bấm giây + file `week7_feedback.md`
-- [ ] Mobile: mở trên máy thật, bật âm lượng, khóa xoay dọc
+- [ ] Mobile: mở trên máy thật, bật âm lượng, xoay ngang (landscape)
 - [ ] KHÔNG giải thích luật, KHÔNG cầm tay chỉ việc
 
 ## Chế độ tự đo (không cần ngồi kèm)

@@ -504,6 +504,11 @@ export class PhysicsWorld implements WaveWorldPort {
 
   private readonly _rng: () => number;
   private readonly _modifiers: UpgradeModifiers = createNeutralUpgradeModifiers();
+  // Week 8 permanent meta stats, kept separate from the per-run draft cards so
+  // a draft pick never wipes the shop bonuses.
+  private metaMaxHpBonusFraction = 0;
+  private metaWeaponKnockbackMult = 1;
+  private metaStunResistFraction = 0;
   private _kineticShieldReady = false;
   private _kineticShieldTimerSec = 0;
   private _reviveUsedThisRun = false;
@@ -1285,7 +1290,9 @@ export class PhysicsWorld implements WaveWorldPort {
     this.activeWeaponReachM = this.activeWeaponBaseReachM * scaleMult;
     this.activeWeaponDamage = this.activeWeaponBaseDamage;
     this.activeWeaponKnockbackMult =
-      this.activeWeaponBaseKnockbackMult * this._modifiers.weaponKnockbackMult;
+      this.activeWeaponBaseKnockbackMult *
+      this._modifiers.weaponKnockbackMult *
+      this.metaWeaponKnockbackMult;
     this.activeWeaponSwingSpeedMult =
       this.activeWeaponBaseSwingSpeedMult * this._modifiers.swingSpeedMult;
     this.activeWeaponHitCooldownSec =
@@ -1302,6 +1309,45 @@ export class PhysicsWorld implements WaveWorldPort {
         );
       }
     }
+  }
+
+  private resolvePlayerMaxHp(): number {
+    return Math.max(
+      1,
+      Math.round(
+        PLAYER_MAX_HP *
+          (1 + this._modifiers.maxHpBonusFraction + this.metaMaxHpBonusFraction),
+      ),
+    );
+  }
+
+  /**
+   * Week 8 permanent shop stats. Called at boot and whenever the player buys a
+   * meta upgrade. Separately stored from draft modifiers so the two stack.
+   */
+  applyMetaBonuses(
+    maxHpBonusFraction: number,
+    weaponKnockbackMult: number,
+    stunResistFraction: number,
+  ): void {
+    this.metaMaxHpBonusFraction = Math.max(0, maxHpBonusFraction);
+    this.metaWeaponKnockbackMult = Math.max(1, weaponKnockbackMult);
+    this.metaStunResistFraction = clamp(stunResistFraction, 0, 0.8);
+
+    const prevMaxHp = this.player.maxHp;
+    const newMaxHp = this.resolvePlayerMaxHp();
+    if (newMaxHp !== prevMaxHp) {
+      for (let i = 0; i < this.players.length; i++) {
+        const p = this.players[i];
+        p.maxHp = newMaxHp;
+        if (newMaxHp > prevMaxHp && !p.dead) {
+          p.hp = Math.min(newMaxHp, p.hp + (newMaxHp - prevMaxHp));
+        } else if (p.hp > newMaxHp) {
+          p.hp = newMaxHp;
+        }
+      }
+    }
+    this.syncWeaponStatsAndBody(false);
   }
 
   equipWeapon(def: WeaponDefinition): void {
@@ -1321,10 +1367,7 @@ export class PhysicsWorld implements WaveWorldPort {
     copyUpgradeModifiers(modifiers, this._modifiers);
 
     const prevMaxHp = this.player.maxHp;
-    const newMaxHp = Math.max(
-      1,
-      Math.round(PLAYER_MAX_HP * (1 + this._modifiers.maxHpBonusFraction)),
-    );
+    const newMaxHp = this.resolvePlayerMaxHp();
     if (newMaxHp !== prevMaxHp) {
       for (let i = 0; i < this.players.length; i++) {
         const p = this.players[i];
@@ -1358,10 +1401,7 @@ export class PhysicsWorld implements WaveWorldPort {
 
     if (cardId === 'max_hp') {
       const prevMaxHp = this.player.maxHp;
-      const newMaxHp = Math.max(
-        1,
-        Math.round(PLAYER_MAX_HP * (1 + modifiers.maxHpBonusFraction)),
-      );
+      const newMaxHp = this.resolvePlayerMaxHp();
       const addedHp = Math.max(0, newMaxHp - prevMaxHp);
       for (let i = 0; i < this.players.length; i++) {
         const p = this.players[i];
@@ -2208,7 +2248,8 @@ export class PhysicsWorld implements WaveWorldPort {
                 if (this._kineticShieldReady) {
                   this.triggerKineticShieldBlock(0);
                 } else {
-                  targetPlayer.stunTimerSec = DRAGON_ROAR_STUN_SEC;
+                  targetPlayer.stunTimerSec =
+                    DRAGON_ROAR_STUN_SEC * (1 - this.metaStunResistFraction);
                   targetPlayer.bodies.torso.applyLinearImpulse(
                     this._scratchVecB.set(
                       dirX * DRAGON_ROAR_KNOCKBACK_IMPULSE,
@@ -4463,8 +4504,9 @@ export class PhysicsWorld implements WaveWorldPort {
 
     for (let i = 0; i < this.players.length; i++) {
       const p = this.players[i];
-      p.maxHp = PLAYER_MAX_HP;
-      p.hp = PLAYER_MAX_HP;
+      const startMaxHp = this.resolvePlayerMaxHp();
+      p.maxHp = startMaxHp;
+      p.hp = startMaxHp;
       this.resetFighterToSpawn(p);
     }
     this.syncWeaponStatsAndBody(true);

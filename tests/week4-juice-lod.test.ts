@@ -708,15 +708,27 @@ describe('Week 4 Juice & Physics LOD', () => {
     expect(desktopAudio.isIOS).toBe(false);
     expect(desktopAudio.isMuted).toBe(false);
     expect(desktopAudio.isUnlocked).toBe(false);
-    expect(desktopHarness.records).toHaveLength(6);
+    expect(desktopHarness.records).toHaveLength(18);
 
     const expectedPaths = [
-      './assets/audio/swing.wav',
-      './assets/audio/hit.wav',
-      './assets/audio/death.wav',
-      './assets/audio/pickup.wav',
-      './assets/audio/ui_click.wav',
-      './assets/audio/bgm.wav',
+      './assets/audio/swing_knight_sword.mp3',
+      './assets/audio/swing_war_hammer.mp3',
+      './assets/audio/swing_long_spear.mp3',
+      './assets/audio/swing_frying_pan.mp3',
+      './assets/audio/swing_laser_sword.mp3',
+      './assets/audio/swing_grenade_launcher.mp3',
+      './assets/audio/hit.mp3',
+      './assets/audio/death.mp3',
+      './assets/audio/pickup.mp3',
+      './assets/audio/player_hurt.mp3',
+      './assets/audio/ui_click.mp3',
+      './assets/audio/wave_start.mp3',
+      './assets/audio/boss_spawn.mp3',
+      './assets/audio/draft_open.mp3',
+      './assets/audio/draft_pick.mp3',
+      './assets/audio/victory.mp3',
+      './assets/audio/game_over.mp3',
+      './assets/audio/bgm.mp3',
     ];
     for (let i = 0; i < expectedPaths.length; i++) {
       expect(desktopHarness.records[i].options.src).toEqual([
@@ -724,26 +736,26 @@ describe('Week 4 Juice & Physics LOD', () => {
       ]);
       expect(desktopHarness.records[i].options.html5).toBe(false);
     }
-    expect(desktopHarness.records[5].options.loop).toBe(true);
+    expect(desktopHarness.records[17].options.loop).toBe(true);
 
     // Unlock resumes suspended AudioContext and starts BGM
     desktopAudio.unlock();
     expect(desktopAudio.isUnlocked).toBe(true);
     expect(desktopHarness.resumeMock).toHaveBeenCalledTimes(1);
-    expect(desktopHarness.records[5].playCount).toBe(1);
+    expect(desktopHarness.records[17].playCount).toBe(1);
 
     // Play SFX with pitch rate & volumeScale
     desktopAudio.playSfx('hit', { rate: 0.85, volumeScale: 0.5 });
-    expect(desktopHarness.records[1].playCount).toBe(1);
-    expect(desktopHarness.records[1].lastRate).toBeCloseTo(0.85, 6);
-    expect(desktopHarness.records[1].lastVolume).toBeCloseTo(0.375, 6);
+    expect(desktopHarness.records[6].playCount).toBe(1);
+    expect(desktopHarness.records[6].lastRate).toBeCloseTo(0.85, 6);
+    expect(desktopHarness.records[6].lastVolume).toBeCloseTo(0.375, 6);
 
     // Mute / unmute toggle
     expect(desktopAudio.toggleMute()).toBe(true);
     expect(desktopAudio.isMuted).toBe(true);
     expect(desktopHarness.muteMock).toHaveBeenLastCalledWith(true);
 
-    desktopAudio.playSfx('swing');
+    desktopAudio.playSfx('swing_knight_sword');
     expect(desktopHarness.records[0].playCount).toBe(0);
 
     expect(desktopAudio.toggleMute()).toBe(false);
@@ -765,7 +777,7 @@ describe('Week 4 Juice & Physics LOD', () => {
     expect(desktopAudio.getBgmVolume()).toBe(0);
     desktopAudio.setBgmVolume(0.25);
     expect(desktopAudio.getBgmVolume()).toBe(0.25);
-    expect(desktopHarness.records[5].lastVolume).toBe(0.25);
+    expect(desktopHarness.records[17].lastVolume).toBe(0.25);
 
     // Destroy stops and unloads all Howl instances
     desktopAudio.destroy();
@@ -786,10 +798,26 @@ describe('Week 4 Juice & Physics LOD', () => {
       },
     });
     expect(iosAudio.isIOS).toBe(true);
-    expect(iosHarness.records).toHaveLength(6);
+    expect(iosHarness.records).toHaveLength(18);
     for (let i = 0; i < iosHarness.records.length; i++) {
       expect(iosHarness.records[i].options.html5).toBe(true);
     }
     iosAudio.destroy();
+
+    // Deferred init: automatic cues before the first gesture must not create a
+    // single Howl (and therefore no AudioContext), then unlock() builds them.
+    const deferredHarness = createMockAudioHarness();
+    const deferredAudio = new AudioManager({
+      createHowl: deferredHarness.createHowl,
+      howler: deferredHarness.howler,
+      deferHowlInit: true,
+    });
+    expect(deferredHarness.records).toHaveLength(0);
+    deferredAudio.playSfx('wave_start');
+    deferredAudio.playSfx('boss_spawn');
+    expect(deferredHarness.records).toHaveLength(0);
+    deferredAudio.unlock();
+    expect(deferredHarness.records).toHaveLength(18);
+    deferredAudio.destroy();
   });
 });

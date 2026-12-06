@@ -5,3 +5,6 @@ dist/
 .DS_Store
 coverage/
 playtests/*.zip
+playtests/ragdoll-rift-demo/
+.playtest/
+.qa-shots/

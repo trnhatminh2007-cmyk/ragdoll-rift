@@ -1,4 +1,5 @@
 import { ARENA_HEIGHT_M, ARENA_WIDTH_M, PIXELS_PER_METER } from '../config/constants';
+import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../config/settings';
 
 export interface InputState {
   moveX: number;
@@ -10,7 +11,7 @@ export interface InputState {
   isTouchActive: boolean;
   pointerWorldX: number;
   pointerWorldY: number;
-  weaponSlotPressed: number; // 0 = none, 1 | 2 | 3
+  weaponSlotPressed: number; // 0 = none, 1..6 = weapon slot
   autoAim: boolean;
 }
 
@@ -52,7 +53,12 @@ export class InputManager {
   private swingQueued = false;
   private touchButtonSwingQueued = false;
   private resetQueued = false;
+  private shopQueued = false;
+  private settingsQueued = false;
   private weaponSlotQueued = 0;
+
+  /** Week 8 accessibility: desktop key remapping (defaults keep WASD). */
+  private keyBindings: KeyBindings = DEFAULT_KEY_BINDINGS;
 
   // Week 6: local P2 keyboard (Arrow keys + Enter). Arrows fall back to P1
   // movement in solo mode so existing accessibility bindings keep working.
@@ -95,6 +101,37 @@ export class InputManager {
   private attached = false;
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const bindings = this.keyBindings;
+    if (e.code === bindings.moveLeft) {
+      e.preventDefault();
+      this.keyA = true;
+      this.isTouchActive = false;
+      return;
+    }
+    if (e.code === bindings.moveRight) {
+      e.preventDefault();
+      this.keyD = true;
+      this.isTouchActive = false;
+      return;
+    }
+    if (e.code === bindings.jump) {
+      e.preventDefault();
+      if (!this.keyW && !e.repeat) {
+        this.jumpQueued = true;
+      }
+      this.keyW = true;
+      this.isTouchActive = false;
+      return;
+    }
+    if (e.code === bindings.reset) {
+      e.preventDefault();
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.resetQueued = true;
+      }
+      this.isTouchActive = false;
+      return;
+    }
+
     switch (e.code) {
       case 'Space':
         e.preventDefault();
@@ -155,21 +192,14 @@ export class InputManager {
           }
         }
         break;
-      case 'KeyA':
-        this.keyA = true;
-        break;
-      case 'KeyD':
-        this.keyD = true;
-        break;
-      case 'KeyW':
-        if (!this.keyW && !e.repeat) {
-          this.jumpQueued = true;
-        }
-        this.keyW = true;
-        break;
-      case 'KeyR':
+      case 'KeyB':
         if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.resetQueued = true;
+          this.shopQueued = true;
+        }
+        break;
+      case 'KeyO':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.settingsQueued = true;
         }
         break;
       case 'Digit1':
@@ -187,6 +217,21 @@ export class InputManager {
           this.weaponSlotQueued = 3;
         }
         break;
+      case 'Digit4':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.weaponSlotQueued = 4;
+        }
+        break;
+      case 'Digit5':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.weaponSlotQueued = 5;
+        }
+        break;
+      case 'Digit6':
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this.weaponSlotQueued = 6;
+        }
+        break;
       default:
         break;
     }
@@ -194,6 +239,23 @@ export class InputManager {
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
+    const bindings = this.keyBindings;
+    if (e.code === bindings.moveLeft) {
+      e.preventDefault();
+      this.keyA = false;
+      return;
+    }
+    if (e.code === bindings.moveRight) {
+      e.preventDefault();
+      this.keyD = false;
+      return;
+    }
+    if (e.code === bindings.jump) {
+      e.preventDefault();
+      this.keyW = false;
+      return;
+    }
+
     switch (e.code) {
       case 'Space':
         e.preventDefault();
@@ -228,15 +290,6 @@ export class InputManager {
         break;
       case 'Enter':
         this.enterDown = false;
-        break;
-      case 'KeyA':
-        this.keyA = false;
-        break;
-      case 'KeyD':
-        this.keyD = false;
-        break;
-      case 'KeyW':
-        this.keyW = false;
         break;
       default:
         break;
@@ -380,6 +433,8 @@ export class InputManager {
     this.touchAimActive = false;
     this.leftJumpTriggered = false;
     this.resetQueued = false;
+    this.shopQueued = false;
+    this.settingsQueued = false;
     this.weaponSlotQueued = 0;
     this.ignoredPointerIds.clear();
   };
@@ -401,6 +456,14 @@ export class InputManager {
     this.offsetX = offsetX;
     this.offsetY = offsetY;
     this.scalePxPerMeter = scalePxPerMeter > 0 ? scalePxPerMeter : PIXELS_PER_METER;
+  }
+
+  /** Week 8: apply desktop key remapping without re-attaching listeners. */
+  setKeyBindings(bindings: KeyBindings): void {
+    this.keyBindings = { ...bindings };
+    this.keyA = false;
+    this.keyD = false;
+    this.keyW = false;
   }
 
   setUiHitTest(fn: ((clientX: number, clientY: number) => boolean) | null): void {
@@ -468,12 +531,26 @@ export class InputManager {
     out.weaponSlotPressed = 0;
   }
 
-  queueWeaponSlot(slot: 1 | 2 | 3): void {
+  queueWeaponSlot(slot: number): void {
     this.weaponSlotQueued = slot;
   }
 
   queueReset(): void {
     this.resetQueued = true;
+  }
+
+  /** Week 8: `B` opens the meta shop from the game-over overlay. */
+  consumeShopPressed(): boolean {
+    const pressed = this.shopQueued;
+    this.shopQueued = false;
+    return pressed;
+  }
+
+  /** Week 8: `O` opens the accessibility settings panel. */
+  consumeSettingsPressed(): boolean {
+    const pressed = this.settingsQueued;
+    this.settingsQueued = false;
+    return pressed;
   }
 
   private updatePointerWorld(clientX: number, clientY: number): void {

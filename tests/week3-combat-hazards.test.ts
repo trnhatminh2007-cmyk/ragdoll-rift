@@ -207,9 +207,12 @@ describe('Week 3 Combat, Enemy AI, Hazards & Compatibility', () => {
 
     // 5. Melee damage with cooldown and 0.45s player invulnerability window
     const meleePhysics = new PhysicsWorld({ mode: 'combat' });
+    // Week 8 moved the player spawn into the open pocket at x≈4; place the
+    // attacker within melee reach of wherever the player actually is.
+    const meleePlayerX = meleePhysics.player.bodies.torso.getPosition().x;
     const attacker = meleePhysics.spawnEnemyFighter(
       'golem_small',
-      7.0,
+      meleePlayerX + 1.0,
       2.6,
     )!;
     expect(meleePhysics.player.hp).toBe(PLAYER_MAX_HP);

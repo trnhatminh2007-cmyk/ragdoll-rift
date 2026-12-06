@@ -1,4 +1,5 @@
 import { STRINGS } from '../config/strings';
+import { applyNineSliceDomStyle } from './uiAssetStyles';
 
 /** Week 6 play modes. 1p keeps the Week 5 roguelite run unchanged. */
 export type PlayMode = '1p' | 'versus' | 'coop';
@@ -232,6 +233,8 @@ export class ModeSelect {
     const description = document.createElement('span');
     description.textContent = option.description;
     description.style.cssText = 'font-size:12px;font-weight:500;opacity:0.78';
+
+    applyNineSliceDomStyle(button, 'btn_secondary', 10);
 
     button.appendChild(label);
     button.appendChild(description);

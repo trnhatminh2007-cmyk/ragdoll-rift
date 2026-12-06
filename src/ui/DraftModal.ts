@@ -1,10 +1,19 @@
-import { Container, Graphics, Rectangle, Text, TextStyle } from 'pixi.js';
+import {
+  Container,
+  Graphics,
+  NineSliceSprite,
+  Rectangle,
+  Text,
+  TextStyle,
+  type Texture,
+} from 'pixi.js';
 import {
   DRAFT_CARDS_OFFERED,
   MAX_CARD_STACKS,
   PALETTE,
 } from '../config/constants';
 import { STRINGS } from '../config/strings';
+import { FONT_BODY } from './fonts';
 import {
   UPGRADE_CARD_BY_ID,
   type UpgradeCardId,
@@ -110,7 +119,7 @@ const CATEGORY_LABEL: Readonly<Record<UpgradeCategory, string>> = {
 const ENTRANCE_DURATION_SEC = 0.24;
 const CARD_FLY_OFFSET_PX = 42;
 const HOVER_SCALE_TARGET = 1.04;
-const FONT_FAMILY = 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+const FONT_FAMILY = FONT_BODY;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -120,14 +129,20 @@ interface CardSlotVisual {
   readonly index: number;
   readonly container: Container;
   readonly bg: Graphics;
+  cardNineSlice: NineSliceSprite | null;
   readonly hoverOutline: Graphics;
   readonly accentBar: Graphics;
   readonly categoryBadge: Graphics;
+  readonly categoryIcon: Graphics;
   readonly categoryText: Text;
   readonly keyBadgeText: Text;
   readonly titleText: Text;
   readonly descText: Text;
   readonly stackText: Text;
+  readonly stackDots: Graphics;
+  category: UpgradeCategory;
+  stackDotsCurrent: number;
+  stackDotsNext: number;
   accentColor: number;
   baseCenterX: number;
   baseCenterY: number;
@@ -144,6 +159,10 @@ export class DraftModal {
   private readonly cardHitRects: DraftHitRect[] = [];
   private readonly rerollContainer = new Container();
   private readonly rerollBg = new Graphics();
+  private rerollNineSlice: NineSliceSprite | null = null;
+  private cardFrameTexture: Texture | null = null;
+  private btnPrimaryTexture: Texture | null = null;
+  private btnSecondaryTexture: Texture | null = null;
   private readonly rerollText: Text;
   private readonly rerollHitRect: DraftHitRect = {
     x: 0,
@@ -321,6 +340,52 @@ export class DraftModal {
     this.onReroll = onReroll;
   }
 
+  setUiTextures(textures: {
+    cardFrame?: Texture | null;
+    btnPrimary?: Texture | null;
+    btnSecondary?: Texture | null;
+  }): void {
+    this.cardFrameTexture = textures.cardFrame ?? null;
+    this.btnPrimaryTexture = textures.btnPrimary ?? null;
+    this.btnSecondaryTexture = textures.btnSecondary ?? null;
+
+    if (this.cardFrameTexture !== null) {
+      for (let i = 0; i < this.cardSlots.length; i++) {
+        const slot = this.cardSlots[i];
+        if (slot.cardNineSlice === null) {
+          const ns = new NineSliceSprite({
+            texture: this.cardFrameTexture,
+            leftWidth: 40,
+            topHeight: 40,
+            rightWidth: 40,
+            bottomHeight: 40,
+          });
+          ns.anchor.set(0.5, 0.5);
+          slot.cardNineSlice = ns;
+          slot.container.addChildAt(ns, 0);
+        } else {
+          slot.cardNineSlice.texture = this.cardFrameTexture;
+        }
+      }
+    }
+
+    const btnTex = this.btnSecondaryTexture ?? this.btnPrimaryTexture;
+    if (btnTex !== null && this.rerollNineSlice === null) {
+      const ns = new NineSliceSprite({
+        texture: btnTex,
+        leftWidth: 24,
+        topHeight: 24,
+        rightWidth: 24,
+        bottomHeight: 24,
+      });
+      ns.anchor.set(0.5, 0.5);
+      this.rerollNineSlice = ns;
+      this.rerollContainer.addChildAt(ns, 0);
+    }
+
+    this.layout(this.viewportWidth, this.viewportHeight);
+  }
+
   show(
     offeredCards: readonly UpgradeCardId[],
     getStackCount: (id: UpgradeCardId) => number,
@@ -344,6 +409,9 @@ export class DraftModal {
         const accentColor = CATEGORY_ACCENT_COLOR[def.category];
 
         slot.accentColor = accentColor;
+        slot.category = def.category;
+        slot.stackDotsCurrent = curStacks;
+        slot.stackDotsNext = nextStacks;
         slot.categoryText.text = CATEGORY_LABEL[def.category];
         slot.keyBadgeText.text = `[${i + 1}]`;
         slot.titleText.text = copy.title;
@@ -578,6 +646,8 @@ export class DraftModal {
     hoverOutline.visible = false;
     const accentBar = new Graphics();
     const categoryBadge = new Graphics();
+    const categoryIcon = new Graphics();
+    const stackDots = new Graphics();
 
     const categoryText = new Text({
       text: STRINGS.DRAFT_CATEGORY_OFFENSE,
@@ -654,25 +724,33 @@ export class DraftModal {
     container.addChild(bg);
     container.addChild(accentBar);
     container.addChild(categoryBadge);
+    container.addChild(categoryIcon);
     container.addChild(categoryText);
     container.addChild(keyBadgeText);
     container.addChild(titleText);
     container.addChild(descText);
     container.addChild(stackText);
+    container.addChild(stackDots);
     container.addChild(hoverOutline);
 
     return {
       index,
       container,
       bg,
+      cardNineSlice: null,
       hoverOutline,
       accentBar,
       categoryBadge,
+      categoryIcon,
       categoryText,
       keyBadgeText,
       titleText,
       descText,
       stackText,
+      stackDots,
+      category: 'offense',
+      stackDotsCurrent: 0,
+      stackDotsNext: 0,
       accentColor: CATEGORY_ACCENT_COLOR.offense,
       baseCenterX: 0,
       baseCenterY: 0,
@@ -690,11 +768,18 @@ export class DraftModal {
     const halfH = cardH * 0.5;
     const accent = slot.accentColor;
 
-    slot.bg
-      .clear()
-      .roundRect(-halfW, -halfH, cardW, cardH, 12)
-      .fill({ color: 0x18202d, alpha: 0.96 })
-      .stroke({ color: accent, width: 2.5 });
+    if (slot.cardNineSlice !== null) {
+      slot.cardNineSlice.visible = true;
+      slot.cardNineSlice.width = cardW;
+      slot.cardNineSlice.height = cardH;
+      slot.bg.clear();
+    } else {
+      slot.bg
+        .clear()
+        .roundRect(-halfW, -halfH, cardW, cardH, 12)
+        .fill({ color: 0x18202d, alpha: 0.96 })
+        .stroke({ color: accent, width: 2.5 });
+    }
 
     slot.hoverOutline
       .clear()
@@ -717,7 +802,38 @@ export class DraftModal {
       .roundRect(badgeX, badgeY, badgeW, badgeH, 6)
       .fill(accent);
 
-    slot.categoryText.position.set(badgeX + badgeW * 0.5, badgeY + badgeH * 0.5);
+    const iconX = badgeX + 11;
+    const iconY = badgeY + badgeH * 0.5;
+    slot.categoryIcon.clear();
+    if (slot.category === 'defense') {
+      slot.categoryIcon
+        .moveTo(iconX, iconY - 6)
+        .lineTo(iconX + 5, iconY - 3)
+        .lineTo(iconX + 4, iconY + 3)
+        .lineTo(iconX, iconY + 6)
+        .lineTo(iconX - 4, iconY + 3)
+        .lineTo(iconX - 5, iconY - 3)
+        .closePath()
+        .fill(PALETTE.ARENA_BG);
+    } else if (slot.category === 'utility') {
+      slot.categoryIcon
+        .circle(iconX, iconY, 5)
+        .stroke({ color: PALETTE.ARENA_BG, width: 1.8 })
+        .circle(iconX, iconY, 1.6)
+        .fill(PALETTE.ARENA_BG);
+    } else {
+      slot.categoryIcon
+        .moveTo(iconX - 4, iconY - 5)
+        .lineTo(iconX + 4, iconY + 5)
+        .moveTo(iconX + 4, iconY - 5)
+        .lineTo(iconX - 4, iconY + 5)
+        .stroke({ color: PALETTE.ARENA_BG, width: 1.9 });
+    }
+
+    slot.categoryText.position.set(
+      badgeX + badgeW * 0.5 + 7,
+      badgeY + badgeH * 0.5,
+    );
     slot.keyBadgeText.position.set(halfW - pad, badgeY + badgeH * 0.5);
 
     const textW = Math.max(120, cardW - pad * 2);
@@ -737,6 +853,23 @@ export class DraftModal {
     slot.stackText.style.fill = accent;
     slot.stackText.position.set(-halfW + pad, halfH - (compact ? 10 : 16));
 
+    // Three pips: filled = stacks owned, half-lit = the stack this pick adds.
+    const dotR = compact ? 3.2 : 3.8;
+    const dotGap = compact ? 9 : 11;
+    const dotsStartX = halfW - pad - dotGap * (MAX_CARD_STACKS - 1);
+    const dotY = halfH - (compact ? 10 : 16) - dotR;
+    slot.stackDots.clear();
+    for (let i = 0; i < MAX_CARD_STACKS; i++) {
+      const filled = i < slot.stackDotsCurrent;
+      const pending =
+        i === slot.stackDotsCurrent &&
+        slot.stackDotsCurrent < MAX_CARD_STACKS;
+      slot.stackDots
+        .circle(dotsStartX + i * dotGap, dotY, dotR)
+        .fill({ color: accent, alpha: filled ? 1 : pending ? 0.45 : 0.12 })
+        .stroke({ color: accent, width: 1.2, alpha: filled ? 1 : 0.55 });
+    }
+
     slot.container.hitArea = new Rectangle(-halfW, -halfH, cardW, cardH);
   }
 
@@ -747,21 +880,41 @@ export class DraftModal {
     const halfW = w * 0.5;
     const halfH = h * 0.5;
 
-    this.rerollBg
-      .clear()
-      .roundRect(-halfW, -halfH, w, h, 8)
-      .fill(canReroll ? 0x1e2c40 : 0x141922)
-      .stroke({
-        color: canReroll ? PALETTE.PLAYER_PRIMARY : PALETTE.ARENA_BORDER,
-        width: 2,
-      });
+    const btnTex = canReroll
+      ? (this.btnPrimaryTexture ?? this.btnSecondaryTexture)
+      : this.btnSecondaryTexture;
+    if (this.rerollNineSlice !== null && btnTex !== null) {
+      this.rerollNineSlice.texture = btnTex;
+      this.rerollNineSlice.width = w;
+      this.rerollNineSlice.height = h;
+      this.rerollNineSlice.visible = true;
+      this.rerollBg.clear();
+    } else {
+      if (this.rerollNineSlice !== null) {
+        this.rerollNineSlice.visible = false;
+      }
+      this.rerollBg
+        .clear()
+        .roundRect(-halfW, -halfH, w, h, 8)
+        .fill(canReroll ? 0x1e2c40 : 0x141922)
+        .stroke({
+          color: canReroll ? PALETTE.PLAYER_PRIMARY : PALETTE.ARENA_BORDER,
+          width: 2,
+        });
+    }
 
     this.rerollText.text = canReroll
       ? STRINGS.DRAFT_REROLL_BUTTON
       : STRINGS.DRAFT_REROLL_USED;
-    this.rerollText.style.fill = canReroll
-      ? PALETTE.PLAYER_OUTLINE
-      : 0x78909c;
+    const usingPrimaryBtn =
+      canReroll &&
+      this.rerollNineSlice !== null &&
+      this.btnPrimaryTexture !== null;
+    this.rerollText.style.fill = usingPrimaryBtn
+      ? 0x0f141e
+      : canReroll
+        ? PALETTE.PLAYER_OUTLINE
+        : 0x78909c;
 
     this.rerollContainer.alpha = canReroll ? 1 : 0.52;
     this.rerollContainer.cursor = canReroll ? 'pointer' : 'default';

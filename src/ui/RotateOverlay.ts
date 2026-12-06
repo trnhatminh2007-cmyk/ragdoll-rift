@@ -28,7 +28,7 @@ export function installRotateOverlay(): void {
   overlay.style.textAlign = 'center';
   overlay.style.background = '#090d14';
   overlay.style.color = '#f2f6ff';
-  overlay.style.fontFamily = 'system-ui, sans-serif';
+  overlay.style.fontFamily = "'Inter', system-ui, sans-serif";
   overlay.style.pointerEvents = 'auto';
   overlay.style.userSelect = 'none';
 

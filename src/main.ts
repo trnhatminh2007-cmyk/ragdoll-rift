@@ -1,4 +1,4 @@
-import { AudioManager, type AudioPlayOptions } from './audio/AudioManager';
+import { AudioManager, WEAPON_SWING_SFX, type AudioPlayOptions } from './audio/AudioManager';
 import {
   BOSS_KILL_SLOW_MO_DURATION_SEC,
   BOSS_KILL_SLOW_MO_SCALE,
@@ -14,6 +14,12 @@ import {
 import { FixedTimestep } from './core/FixedTimestep';
 import { createEmptyInputState, InputManager } from './core/InputManager';
 import {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  serializeSettings,
+  type GameSettings,
+} from './config/settings';
+import {
   ArenaMode,
   type CombatSpecialEvent,
   CorpseFreezeSnapshot,
@@ -27,6 +33,7 @@ import {
 } from './core/PhysicsWorld';
 import { UpgradeSystem } from './gameplay/UpgradeSystem';
 import { DuelManager } from './gameplay/DuelManager';
+import { MetaProgression } from './gameplay/MetaProgression';
 import { TOTAL_WAVES, WaveManager } from './gameplay/WaveManager';
 import type {
   BossInfoSnapshot,
@@ -36,8 +43,21 @@ import type {
 import { WeaponSystem } from './gameplay/WeaponSystem';
 import { installPlaytestLog } from './playtest/PlaytestLog';
 import { ArenaScene, CombatSceneRenderState } from './scenes/ArenaScene';
-import { ModeSelect, parsePlayModeParam, type PlayMode } from './ui/ModeSelect';
+import {
+  isTouchOnlyDevice,
+  ModeSelect,
+  parsePlayModeParam,
+  type PlayMode,
+} from './ui/ModeSelect';
 import { installRotateOverlay } from './ui/RotateOverlay';
+import { loadGameFonts } from './ui/fonts';
+import { MetaShopModal } from './ui/MetaShopModal';
+import { SettingsModal } from './ui/SettingsModal';
+import {
+  createSafeStorage,
+  META_SAVE_KEY,
+  SETTINGS_SAVE_KEY,
+} from './platform/SaveStorage';
 
 export interface WobbleDebugState {
   fps: number;
@@ -191,6 +211,17 @@ async function resolvePlayMode(
   }
 }
 
+function loadSettings(raw: string | null): GameSettings {
+  if (raw === null) {
+    return { ...DEFAULT_SETTINGS };
+  }
+  try {
+    return normalizeSettings(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const mountElement = document.getElementById('app');
   if (mountElement === null) {
@@ -199,7 +230,29 @@ async function bootstrap(): Promise<void> {
 
   installRotateOverlay();
 
+  // Bake the self-hosted fonts before any Pixi Text builds its glyph atlas.
+  await loadGameFonts();
+
+  // Week 8: progression + accessibility live outside the arena. Storage is
+  // wrapped so private mode / disabled cookies fall back to memory.
+  const storage = createSafeStorage();
+  const meta = new MetaProgression();
+  meta.load(storage.read(META_SAVE_KEY));
+  let settings = loadSettings(storage.read(SETTINGS_SAVE_KEY));
+
+  const persistMeta = (): void => {
+    if (!meta.isDirty) {
+      return;
+    }
+    storage.write(META_SAVE_KEY, meta.serialize());
+    meta.markClean();
+  };
+  const persistSettings = (): void => {
+    storage.write(SETTINGS_SAVE_KEY, serializeSettings(settings));
+  };
+
   const inputManager = new InputManager();
+  inputManager.setKeyBindings(settings.keyBindings);
   const worldOptions = parseWorldOptions();
   const playMode = await resolvePlayMode(mountElement, worldOptions);
   if (playMode !== '1p') {
@@ -215,6 +268,11 @@ async function bootstrap(): Promise<void> {
   // without the query param, so normal builds pay nothing.
   const playtest = installPlaytestLog(window.location.search);
   const physicsWorld = new PhysicsWorld(worldOptions);
+  physicsWorld.applyMetaBonuses(
+    meta.getMaxHpBonusFraction(),
+    meta.getKnockbackMultiplier(),
+    meta.getStunResist(),
+  );
   const isCombatMode = physicsWorld.arenaMode === 'combat';
   // Keep the menu's [1]/[2]/[3] keypresses out of the first gameplay step.
   inputManager.pollInput(createEmptyInputState());
@@ -222,6 +280,7 @@ async function bootstrap(): Promise<void> {
   inputManager.setTwoPlayerEnabled(isTwoPlayer, isVersus);
 
   const weaponSystem = new WeaponSystem();
+  weaponSystem.setLoadout(meta.getUsableWeaponIds(), meta.getRunWeaponId());
   const upgradeSystem = new UpgradeSystem();
   const waveManager = new WaveManager({
     upgradeSystem,
@@ -238,7 +297,10 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  const audioManager = new AudioManager();
+  const audioManager = new AudioManager({ deferHowlInit: true });
+  audioManager.setSfxVolume(settings.sfxVolume);
+  audioManager.setBgmVolume(settings.bgmVolume);
+  audioManager.setMuted(settings.muted);
   const unlockAudioOnGesture = (): void => {
     audioManager.unlock();
     window.removeEventListener('pointerdown', unlockAudioOnGesture);
@@ -257,6 +319,107 @@ async function bootstrap(): Promise<void> {
     audioManager,
     { isWave10Stress },
   );
+
+  arenaScene.setColorblindMode(settings.colorblindMode);
+  arenaScene.setWeaponLoadout(meta.getUsableWeaponIds());
+
+  let lastRunGoldEarned = 0;
+  let runEndBanked = false;
+
+  const refreshWeaponLoadout = (): void => {
+    const def = weaponSystem.setLoadout(
+      meta.getUsableWeaponIds(),
+      meta.getRunWeaponId(),
+    );
+    arenaScene.setWeaponLoadout(meta.getUsableWeaponIds());
+    if (isCombatMode) {
+      physicsWorld.equipWeapon(def);
+      arenaScene.applyWeaponHudImmediate(def.id);
+    }
+  };
+
+  // Week 9 replaces this with the CrazyGames rewarded-ad bridge. Until then the
+  // try-before-buy flow grants immediately instead of blocking the player.
+  const requestRewardedAd = (onReward: () => void): void => {
+    onReward();
+  };
+
+  const shopModal = new MetaShopModal(mountElement, {
+    onPurchaseStat: (id) => {
+      const ok = meta.purchaseStat(id);
+      if (ok) {
+        physicsWorld.applyMetaBonuses(
+          meta.getMaxHpBonusFraction(),
+          meta.getKnockbackMultiplier(),
+          meta.getStunResist(),
+        );
+        persistMeta();
+        audioManager.playSfx('pickup');
+      }
+      return ok;
+    },
+    onUnlockWeapon: (id) => {
+      const ok = meta.unlockWeapon(id);
+      if (ok) {
+        refreshWeaponLoadout();
+        persistMeta();
+        audioManager.playSfx('pickup');
+      }
+      return ok;
+    },
+    onEquipWeapon: (id) => {
+      if (meta.equipWeapon(id)) {
+        refreshWeaponLoadout();
+        persistMeta();
+      }
+    },
+    onTrialWeapon: (id) => {
+      requestRewardedAd(() => {
+        if (meta.grantTrialWeapon(id)) {
+          refreshWeaponLoadout();
+          persistMeta();
+          audioManager.playSfx('ui_click');
+        }
+      });
+    },
+    onClose: () => {
+      // Returning to the game-over card: nothing to resume yet.
+    },
+  });
+
+  const settingsModal = new SettingsModal(mountElement, {
+    onSettingsChanged: (next) => {
+      settings = next;
+      persistSettings();
+      audioManager.setSfxVolume(next.sfxVolume);
+      audioManager.setBgmVolume(next.bgmVolume);
+      audioManager.setMuted(next.muted);
+      inputManager.setKeyBindings(next.keyBindings);
+      arenaScene.setColorblindMode(next.colorblindMode);
+    },
+    onClose: () => {
+      // Gameplay resumes on the next frame.
+    },
+    isDesktop: !isTouchOnlyDevice(),
+  });
+
+  const openSettings = (): void => {
+    if (settingsModal.visible) {
+      return;
+    }
+    settingsModal.show(settings);
+  };
+  const openShop = (): void => {
+    if (!isCombatMode || isVersus || isWave10Stress) {
+      return;
+    }
+    shopModal.show(meta, lastRunGoldEarned);
+  };
+
+  arenaScene.setOverlayCallbacks({
+    onOpenShop: openShop,
+    onOpenSettings: openSettings,
+  });
 
   const inputState = createEmptyInputState();
   const p2InputState = createEmptyInputState();
@@ -382,6 +545,8 @@ async function bootstrap(): Promise<void> {
   const drainBufferedInputs = (): void => {
     inputManager.pollInput(inputState);
     inputManager.consumeResetPressed();
+    inputManager.consumeShopPressed();
+    inputManager.consumeSettingsPressed();
     inputState.moveX = 0;
     inputState.jumpPressed = false;
     inputState.resetPressed = false;
@@ -456,6 +621,7 @@ async function bootstrap(): Promise<void> {
     draftOfferedCards: upgradeSystem.getOfferedCards(),
     draftRerollsRemaining: upgradeSystem.getRerollsRemaining(),
     runGold: waveManager.runGold,
+    runGoldEarned: lastRunGoldEarned,
     hasSecondPlayer: isTwoPlayer,
     player2Hp: physicsWorld.player2?.hp ?? 0,
     player2MaxHp: physicsWorld.player2?.maxHp ?? 1,
@@ -544,6 +710,7 @@ async function bootstrap(): Promise<void> {
     combatRenderState.draftOfferedCards = upgradeSystem.getOfferedCards();
     combatRenderState.draftRerollsRemaining = upgradeSystem.getRerollsRemaining();
     combatRenderState.runGold = waveManager.runGold;
+    combatRenderState.runGoldEarned = lastRunGoldEarned;
     combatRenderState.hasSecondPlayer = isTwoPlayer;
     combatRenderState.player2Hp = physicsWorld.player2?.hp ?? 0;
     combatRenderState.player2MaxHp = physicsWorld.player2?.maxHp ?? 1;
@@ -622,6 +789,24 @@ async function bootstrap(): Promise<void> {
       ) {
         // Co-op: a cleared wave brings the downed teammate back into the fight.
         physicsWorld.reviveDownedPlayers(COOP_REVIVE_HP_FRACTION);
+      }
+
+      // Week 8 meta economy: bank the run's gold exactly once, at the moment
+      // the run ends, so the shop can spend it between attempts.
+      if (
+        !runEndBanked &&
+        !isWave10Stress &&
+        (waveManager.runState === 'gameover' ||
+          waveManager.runState === 'victory')
+      ) {
+        runEndBanked = true;
+        lastRunGoldEarned = meta.awardRunGold(waveManager.runGold);
+        // Spend any trial that was active during this run now, at the moment it
+        // ends. A trial bought later in the game-over shop survives into the
+        // next run because the next run-end clears it, not the restart.
+        meta.endRun();
+        persistMeta();
+        combatRenderState.runGoldEarned = lastRunGoldEarned;
       }
 
       const supplyCount = waveManager.supplyEventCount;
@@ -804,7 +989,9 @@ async function bootstrap(): Promise<void> {
     }
 
     if (stepOut.swingTriggeredThisStep) {
-      audioManager.playSfx('swing');
+      audioManager.playSfx(
+        WEAPON_SWING_SFX[weaponSystem.activeWeaponId] ?? 'swing_knight_sword',
+      );
     }
 
     if (impactCount > 0 || hasBlastHazard) {
@@ -883,7 +1070,29 @@ async function bootstrap(): Promise<void> {
     const isDraftingBeforeStep =
       isCombatMode && waveManager.runState === 'drafting';
 
-    if (isDraftingBeforeStep) {
+    // Week 8: hotkeys for the meta shop / settings. Shop only between runs so
+    // it cannot be used as a mid-fight pause. Opening either panel pauses the
+    // simulation.
+    if (!shopModal.visible && !settingsModal.visible) {
+      if (inputManager.consumeSettingsPressed()) {
+        openSettings();
+      }
+      if (
+        inputManager.consumeShopPressed() &&
+        isCombatMode &&
+        !isVersus &&
+        !isWave10Stress &&
+        (waveManager.runState === 'gameover' ||
+          waveManager.runState === 'victory')
+      ) {
+        openShop();
+      }
+    }
+
+    if (shopModal.visible || settingsModal.visible) {
+      drainBufferedInputs();
+      fixedTimestep.reset();
+    } else if (isDraftingBeforeStep) {
       if (!arenaScene.isDraftModalVisible()) {
         arenaScene.showDraftModal(
           upgradeSystem.getOfferedCards(),
@@ -902,6 +1111,17 @@ async function bootstrap(): Promise<void> {
         if (playtest !== null) {
           playtest.log.noteRestart();
         }
+        // Gold was banked (and the previous trial spent) when this run ended;
+        // if the player abandons a live run instead, spend the trial now so it
+        // cannot be reused. The next run re-applies the loadout, including any
+        // trial bought in the game-over shop.
+        if (usesWaveRun && !runEndBanked) {
+          meta.endRun();
+          persistMeta();
+        }
+        runEndBanked = false;
+        lastRunGoldEarned = 0;
+        combatRenderState.runGoldEarned = 0;
         bufferedImpactCount = 0;
         bufferedHazardCount = 0;
         bufferedSupplyCount = 0;
@@ -915,13 +1135,18 @@ async function bootstrap(): Promise<void> {
         }
         physicsWorld.resetArena();
         if (usesWaveRun) {
-          weaponSystem.reset();
           if (isWave10Stress) {
             waveManager.startWave10Stress(physicsWorld);
           } else {
             waveManager.startRun();
           }
+          weaponSystem.setLoadout(
+            meta.getUsableWeaponIds(),
+            meta.getRunWeaponId(),
+          );
+          arenaScene.setWeaponLoadout(meta.getUsableWeaponIds());
           physicsWorld.equipWeapon(weaponSystem.getActiveWeapon());
+          arenaScene.applyWeaponHudImmediate(weaponSystem.activeWeaponId);
           if (!isWave10Stress) {
             physicsWorld.grantPlayerSpawnGrace(PLAYER_SPAWN_GRACE_SEC);
           }

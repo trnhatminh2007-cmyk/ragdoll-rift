@@ -1,6 +1,24 @@
 import { Howl, Howler, type HowlOptions } from 'howler';
+import type { WeaponId } from '../config/constants';
 
-export type SfxId = 'swing' | 'hit' | 'death' | 'pickup' | 'ui_click';
+export type SfxId =
+  | 'swing_knight_sword'
+  | 'swing_war_hammer'
+  | 'swing_long_spear'
+  | 'swing_frying_pan'
+  | 'swing_laser_sword'
+  | 'swing_grenade_launcher'
+  | 'hit'
+  | 'death'
+  | 'pickup'
+  | 'player_hurt'
+  | 'ui_click'
+  | 'wave_start'
+  | 'boss_spawn'
+  | 'draft_open'
+  | 'draft_pick'
+  | 'victory'
+  | 'game_over';
 
 export interface AudioPlayOptions {
   rate?: number;
@@ -60,6 +78,13 @@ export interface AudioManagerOptions {
   initialMuted?: boolean;
   sfxVolume?: number;
   bgmVolume?: number;
+  /**
+   * Production boots before any user gesture. Creating a Howl (or touching
+   * Howler.mute) builds an AudioContext, which makes Chrome log
+   * "The AudioContext was not allowed to start" until a gesture resumes it.
+   * When true, Howl creation waits for the first unlock()/playSfx().
+   */
+  deferHowlInit?: boolean;
 }
 
 const DEFAULT_SFX_VOLUME = 0.75;
@@ -67,17 +92,57 @@ const DEFAULT_BGM_VOLUME = 0.35;
 const MIN_PLAYBACK_RATE = 0.5;
 const MAX_PLAYBACK_RATE = 4.0;
 
-const SFX_IDS: readonly SfxId[] = ['swing', 'hit', 'death', 'pickup', 'ui_click'];
+const SFX_IDS: readonly SfxId[] = [
+  'swing_knight_sword',
+  'swing_war_hammer',
+  'swing_long_spear',
+  'swing_frying_pan',
+  'swing_laser_sword',
+  'swing_grenade_launcher',
+  'hit',
+  'death',
+  'pickup',
+  'player_hurt',
+  'ui_click',
+  'wave_start',
+  'boss_spawn',
+  'draft_open',
+  'draft_pick',
+  'victory',
+  'game_over',
+];
 
 const SFX_PATHS: Readonly<Record<SfxId, string>> = {
-  swing: './assets/audio/swing.wav',
-  hit: './assets/audio/hit.wav',
-  death: './assets/audio/death.wav',
-  pickup: './assets/audio/pickup.wav',
-  ui_click: './assets/audio/ui_click.wav',
+  swing_knight_sword: './assets/audio/swing_knight_sword.mp3',
+  swing_war_hammer: './assets/audio/swing_war_hammer.mp3',
+  swing_long_spear: './assets/audio/swing_long_spear.mp3',
+  swing_frying_pan: './assets/audio/swing_frying_pan.mp3',
+  swing_laser_sword: './assets/audio/swing_laser_sword.mp3',
+  swing_grenade_launcher: './assets/audio/swing_grenade_launcher.mp3',
+  hit: './assets/audio/hit.mp3',
+  death: './assets/audio/death.mp3',
+  pickup: './assets/audio/pickup.mp3',
+  player_hurt: './assets/audio/player_hurt.mp3',
+  ui_click: './assets/audio/ui_click.mp3',
+  wave_start: './assets/audio/wave_start.mp3',
+  boss_spawn: './assets/audio/boss_spawn.mp3',
+  draft_open: './assets/audio/draft_open.mp3',
+  draft_pick: './assets/audio/draft_pick.mp3',
+  victory: './assets/audio/victory.mp3',
+  game_over: './assets/audio/game_over.mp3',
 };
 
-const BGM_PATH = './assets/audio/bgm.wav';
+const BGM_PATH = './assets/audio/bgm.mp3';
+
+/** Single source of truth shared by main.ts (simulation) and ArenaScene. */
+export const WEAPON_SWING_SFX: Readonly<Record<WeaponId, SfxId>> = {
+  knight_sword: 'swing_knight_sword',
+  war_hammer: 'swing_war_hammer',
+  long_spear: 'swing_long_spear',
+  frying_pan: 'swing_frying_pan',
+  laser_sword: 'swing_laser_sword',
+  grenade_launcher: 'swing_grenade_launcher',
+};
 
 function clampUnitVolume(volume: number, fallback: number): number {
   if (Number.isNaN(volume)) {
@@ -123,12 +188,27 @@ export class AudioManager implements AudioController {
   readonly isIOS: boolean;
 
   private readonly howler: HowlerGlobalLike;
+  private readonly howlFactory: HowlFactory | null;
+  private readonly deferHowlInit: boolean;
+  private howlsCreated = false;
   private readonly sfxMap: Record<SfxId, HowlInstance | null> = {
-    swing: null,
+    swing_knight_sword: null,
+    swing_war_hammer: null,
+    swing_long_spear: null,
+    swing_frying_pan: null,
+    swing_laser_sword: null,
+    swing_grenade_launcher: null,
     hit: null,
     death: null,
     pickup: null,
+    player_hurt: null,
     ui_click: null,
+    wave_start: null,
+    boss_spawn: null,
+    draft_open: null,
+    draft_pick: null,
+    victory: null,
+    game_over: null,
   };
   private bgm: HowlInstance | null = null;
   private sfxVolume: number;
@@ -155,26 +235,11 @@ export class AudioManager implements AudioController {
       (typeof window !== 'undefined'
         ? (howlOptions: HowlOptions): HowlInstance => new Howl(howlOptions)
         : null);
+    this.howlFactory = howlFactory;
+    this.deferHowlInit = Boolean(options?.deferHowlInit);
 
-    if (howlFactory !== null) {
-      for (const id of SFX_IDS) {
-        this.sfxMap[id] = howlFactory({
-          src: [SFX_PATHS[id]],
-          volume: this.sfxVolume,
-          html5: this.isIOS,
-        });
-      }
-
-      this.bgm = howlFactory({
-        src: [BGM_PATH],
-        loop: true,
-        volume: this.bgmVolume,
-        html5: this.isIOS,
-      });
-    }
-
-    if (this._isMuted) {
-      this.applyGlobalMute(true);
+    if (!this.deferHowlInit) {
+      this.createHowls();
     }
   }
 
@@ -191,6 +256,7 @@ export class AudioManager implements AudioController {
       return;
     }
 
+    this.createHowls();
     this._isUnlocked = true;
 
     const ctx = this.howler.ctx;
@@ -210,6 +276,14 @@ export class AudioManager implements AudioController {
       return;
     }
 
+    // With deferred init, a stray automatic cue (wave banner, boss spawn) must
+    // not build an AudioContext before the player's first gesture. The unlock
+    // listener is what enables audio, so drop the cue until then.
+    if (this.deferHowlInit && !this._isUnlocked) {
+      return;
+    }
+
+    this.createHowls();
     const howl = this.sfxMap[id];
     if (howl === null) {
       return;
@@ -230,7 +304,12 @@ export class AudioManager implements AudioController {
   }
 
   startBgm(): void {
-    if (this.destroyed || this._isMuted || this.bgm === null) {
+    if (this.destroyed || this._isMuted) {
+      return;
+    }
+
+    this.createHowls();
+    if (this.bgm === null) {
       return;
     }
 
@@ -254,7 +333,9 @@ export class AudioManager implements AudioController {
     }
 
     this._isMuted = Boolean(muted);
-    this.applyGlobalMute(this._isMuted);
+    if (this.howlsCreated) {
+      this.applyGlobalMute(this._isMuted);
+    }
 
     if (!this._isMuted && this._isUnlocked && this.bgm !== null && !this.bgm.playing()) {
       this.startBgm();
@@ -315,6 +396,28 @@ export class AudioManager implements AudioController {
         this.sfxMap[id] = null;
       }
     }
+  }
+
+  private createHowls(): void {
+    if (this.howlsCreated || this.howlFactory === null) {
+      return;
+    }
+    this.howlsCreated = true;
+    const factory = this.howlFactory;
+    for (const id of SFX_IDS) {
+      this.sfxMap[id] = factory({
+        src: [SFX_PATHS[id]],
+        volume: this.sfxVolume,
+        html5: this.isIOS,
+      });
+    }
+    this.bgm = factory({
+      src: [BGM_PATH],
+      loop: true,
+      volume: this.bgmVolume,
+      html5: this.isIOS,
+    });
+    this.applyGlobalMute(this._isMuted);
   }
 
   private applyGlobalMute(muted: boolean): void {

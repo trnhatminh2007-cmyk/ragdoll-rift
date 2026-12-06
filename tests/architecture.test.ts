@@ -333,9 +333,21 @@ describe('Architecture & Decoupling Guardrails', () => {
     expect(stringsSource).toBeDefined();
     expect(stringsSource).not.toMatch(/\b(?:es|vi)\s*:/i);
 
-    const allValues = Object.values(STRINGS);
+    const allValues: string[] = [];
+    for (const value of Object.values(STRINGS)) {
+      if (typeof value === 'string') {
+        allValues.push(value);
+      } else if (Array.isArray(value)) {
+        // Phase 3 keeps the Rift wave titles/subtitles as string arrays.
+        for (const item of value) {
+          expect(typeof item).toBe('string');
+          allValues.push(item as string);
+        }
+      } else {
+        throw new Error(`Unexpected STRINGS value type: ${typeof value}`);
+      }
+    }
     for (const value of allValues) {
-      expect(typeof value).toBe('string');
       expect(value.trim().length).toBeGreaterThan(0);
       // ASCII printable characters only (no Vietnamese/Spanish diacritics)
       expect(value).toMatch(/^[\x20-\x7E]+$/);
@@ -386,11 +398,11 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('tracks Context.md §0 at WEEK 7 after Week 6 GO (not WEEK 8 yet)', () => {
+  it('tracks Context.md §0 at WEEK 9 after Week 8 close-out (not WEEK 10 yet)', () => {
     const contextMd = rootConfigFiles['/Context.md'];
     expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 7\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 8\b/);
+    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 9\b/);
+    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 10\b/);
   });
 
   it('enforces Week 2 LOD cap (MAX_ACTIVE_RAGDOLLS === 10) and dual static platforms (ARENA_PLATFORMS.length === 2)', () => {
@@ -409,18 +421,30 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('documents all 5 SFX + 1 BGM in CREDITS.md as Original/Owned and keeps public/assets/audio/*.wav <= 2.00 MB', () => {
+  it('documents all 18 SFX/BGM files in CREDITS.md as Original/Owned and keeps public/assets/audio/*.mp3 <= 2.00 MB', () => {
     const creditsMd = rootConfigFiles['/CREDITS.md'];
     expect(creditsMd).toBeDefined();
     expect(creditsMd).toMatch(/Original\s*\/\s*Owned/i);
 
     const expectedAudioFiles = [
-      'swing.wav',
-      'hit.wav',
-      'death.wav',
-      'pickup.wav',
-      'ui_click.wav',
-      'bgm.wav',
+      'swing_knight_sword.mp3',
+      'swing_war_hammer.mp3',
+      'swing_long_spear.mp3',
+      'swing_frying_pan.mp3',
+      'swing_laser_sword.mp3',
+      'swing_grenade_launcher.mp3',
+      'hit.mp3',
+      'death.mp3',
+      'pickup.mp3',
+      'player_hurt.mp3',
+      'ui_click.mp3',
+      'wave_start.mp3',
+      'boss_spawn.mp3',
+      'draft_open.mp3',
+      'draft_pick.mp3',
+      'victory.mp3',
+      'game_over.mp3',
+      'bgm.mp3',
     ] as const;
 
     const fs = getBuiltinModule<NodeFsBuiltin>('node:fs');
@@ -440,10 +464,10 @@ describe('Architecture & Decoupling Guardrails', () => {
       totalBytes += stats.size;
     }
 
-    const wavFiles = fs
+    const mp3Files = fs
       .readdirSync(audioDir)
-      .filter((name: string) => name.toLowerCase().endsWith('.wav'));
-    expect(wavFiles.length).toBeGreaterThanOrEqual(expectedAudioFiles.length);
+      .filter((name: string) => name.toLowerCase().endsWith('.mp3'));
+    expect(mp3Files.length).toBeGreaterThanOrEqual(expectedAudioFiles.length);
     expect(totalBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
   });
 
