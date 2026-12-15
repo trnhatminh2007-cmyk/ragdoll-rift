@@ -101,6 +101,25 @@ const SKILL_ICON_IDS: readonly string[] = [
   ...WEAPON_SLOT_ORDER.map((id) => WEAPONS[id].ultimate),
 ] as const;
 
+/**
+ * Dynamic camera framing budget, in metres. The zoom never goes tighter than
+ * `CAMERA_MIN_VIEW_WIDTH_M` (fighters stay large: ~2.4 m body at >= 26 px/m on
+ * an 800 px wide viewport) and never wider than the playfield itself
+ * (`CAMERA_MAX_VIEW_WIDTH_M`, or the map width when a map is wider).
+ * `CAMERA_FIGHTER_PADDING_M` keeps ~2 m of air around both fighters plus their
+ * limbs/weapons so neither is ever clipped.
+ */
+const CAMERA_MIN_VIEW_WIDTH_M = 24;
+const CAMERA_MAX_VIEW_WIDTH_M = 54;
+/** Minimum vertical span so jumps and overhead swings are not cropped. */
+const CAMERA_MIN_VIEW_HEIGHT_M = 10.5;
+/** Horizontal breathing room around the two torso centres. */
+const CAMERA_FIGHTER_PADDING_M = 5;
+/** Vertical breathing room around the two torso centres. */
+const CAMERA_FIGHTER_V_PADDING_M = 6;
+/** Exponential smoothing rate: ~0.5 s to settle after a big separation. */
+const CAMERA_ZOOM_LERP_RATE = 7;
+
 const MAP_FRAME_THEME: Record<
   MapId,
   { borderFill: number; rimStroke: number; gridColor: number; smokeTint: number }
@@ -246,6 +265,8 @@ export class ArenaScene {
     rate: 1,
   };
   private keyBindings: KeyBindings | null = null;
+  private controlHintShouldShow: (() => boolean) | null = null;
+  private controlHintDismissedCb: (() => void) | null = null;
   private audioUnlocked = false;
   private initialized = false;
   private destroyed = false;
@@ -272,6 +293,15 @@ export class ArenaScene {
     this.uiLayer.visible = visible;
   }
 
+  /** Control whether the 5s bottom keycap hint should display on this run. */
+  setControlHintPersistence(
+    shouldShow: () => boolean,
+    onDismissed: () => void,
+  ): void {
+    this.controlHintShouldShow = shouldShow;
+    this.controlHintDismissedCb = onDismissed;
+  }
+
   /** Rename the P2 HUD slot for VS AI / Training. */
   setP2Label(label: string): void {
     this.hud.setP2Label(label);
@@ -290,10 +320,8 @@ export class ArenaScene {
   setKeyBindings(bindings: KeyBindings): void {
     this.keyBindings = bindings;
     if (this.hud !== undefined) {
-      const hudWithBindings = this.hud as CombatHud & {
-        setKeyBindings?: (bindings: KeyBindings) => void;
-      };
-      hudWithBindings.setKeyBindings?.(bindings);
+      // Same frame: HUD keycaps + bottom controls hint rebuild from the new map.
+      this.hud.setKeyBindings(bindings);
     }
   }
 
@@ -504,6 +532,8 @@ export class ArenaScene {
       getWeaponTexture: (id) => scene.weaponTextures.get(id),
       getSkillTexture: (id) => scene.skillTextures.get(id),
       getUiTexture: (id) => scene.uiTextures.get(id),
+      shouldShowControlHint: () => scene.controlHintShouldShow?.() ?? true,
+      onControlHintDismissed: () => scene.controlHintDismissedCb?.(),
     });
 
     await this.preloadSceneAssets();
@@ -1065,19 +1095,31 @@ export class ArenaScene {
     const b = p2 !== null ? p2.bodies.torso.getPosition() : a;
     const midX = (a.x + b.x) * 0.5;
     const midY = (a.y + b.y) * 0.5;
-    const sep = Math.hypot(a.x - b.x, a.y - b.y);
-    const fit = Math.min(
-      this.viewportWidth / map.widthM,
-      this.viewportHeight / map.heightM,
+    const dx = Math.abs(a.x - b.x);
+    const dy = Math.abs(a.y - b.y);
+
+    // Tighter of "both fighters + padding" and the 24 m minimum width wins:
+    // the view is never narrower than 24 m, and grows as the duel spreads out.
+    const neededW = Math.max(
+      CAMERA_MIN_VIEW_WIDTH_M,
+      dx + CAMERA_FIGHTER_PADDING_M,
     );
-    const neededW = Math.max(sep + 10, 22);
-    const neededH = 12;
-    const closeScale = Math.min(
+    const neededH = Math.max(
+      CAMERA_MIN_VIEW_HEIGHT_M,
+      dy + CAMERA_FIGHTER_V_PADDING_M,
+    );
+    const fighterFitScale = Math.min(
       this.viewportWidth / neededW,
       this.viewportHeight / neededH,
     );
-    const desiredScale = Math.max(fit, Math.min(fit * 1.9, closeScale));
-    const k = 1 - Math.exp(-7 * dtSec);
+
+    // Zoom-out floor: the whole playfield width, so no map is cropped sideways
+    // (a 56 m map keeps its extra 2 m instead of clipping the wall).
+    const widestViewM = Math.max(CAMERA_MAX_VIEW_WIDTH_M, map.widthM);
+    const minScale = this.viewportWidth / widestViewM;
+    const desiredScale = Math.max(minScale, fighterFitScale);
+
+    const k = 1 - Math.exp(-CAMERA_ZOOM_LERP_RATE * dtSec);
     this.scalePxPerMeter += (desiredScale - this.scalePxPerMeter) * k;
     const viewW = this.viewportWidth / this.scalePxPerMeter;
     const viewH = this.viewportHeight / this.scalePxPerMeter;

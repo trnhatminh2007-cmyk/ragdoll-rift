@@ -1,6 +1,7 @@
 import * as planck from 'planck';
 import {
   BARREL_TRIGGER_IMPACT_SPEED,
+  BARREL_WEAPON_TRIGGER_SPEED,
   CRIT_DAMAGE_MULTIPLIER,
   CRIT_IMPACT_SPEED_MPS,
   CRIT_WAR_HAMMER_SPEED_MPS,
@@ -228,22 +229,25 @@ export function beginContact(
     const otherBody = otherFixture.getBody();
     let impactSpeed = 0;
     if (otherTag.kind === 'weapon') {
-      let hitX = otherBody.getPosition().x;
-      let hitY = otherBody.getPosition().y;
-      if (contact.getManifold().pointCount > 0) {
-        contact.getWorldManifold(ctx._scratchManifold);
-        const pt = ctx._scratchManifold.points[0];
-        if (pt !== undefined) {
-          hitX = pt.x;
-          hitY = pt.y;
-        }
+      // A weapon swing always pops the barrel, whatever its contact speed.
+      impactSpeed = BARREL_WEAPON_TRIGGER_SPEED;
+    } else if (otherTag.kind === 'fighter') {
+      const fighter = ctx.findFighterById(otherTag.fighterId);
+      const v = otherBody.getLinearVelocity();
+      const speed = Math.hypot(v.x, v.y);
+      const launched =
+        fighter !== null &&
+        (fighter.stunTimerSec > 0 || fighter.slamWindowSec > 0);
+      if (launched) {
+        // KNOCKBACK: a launched duelist slammed into the barrel.
+        impactSpeed = Math.max(speed, BARREL_TRIGGER_IMPACT_SPEED);
+      } else if (Math.abs(v.y) > 4.5 && speed >= BARREL_TRIGGER_IMPACT_SPEED) {
+        // A hard fall / dive (mostly vertical) still counts.
+        impactSpeed = speed;
+      } else {
+        // Walking, running or a light brush must never pop a barrel.
+        impactSpeed = 0;
       }
-      const wCenter = otherBody.getWorldCenter();
-      const wLin = otherBody.getLinearVelocity();
-      const wAng = otherBody.getAngularVelocity();
-      const vx = wLin.x - wAng * (hitY - wCenter.y);
-      const vy = wLin.y + wAng * (hitX - wCenter.x);
-      impactSpeed = Math.hypot(vx, vy);
     } else {
       const v = otherBody.getLinearVelocity();
       impactSpeed = Math.hypot(v.x, v.y);

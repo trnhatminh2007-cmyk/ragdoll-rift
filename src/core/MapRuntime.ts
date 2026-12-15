@@ -27,7 +27,7 @@ import type {
   PickupState,
   SawState,
 } from './PhysicsWorldTypes';
-import type { RagdollFighter } from './RagdollFactory';
+import type { FixtureTag, RagdollFighter } from './RagdollFactory';
 import { pushHazardEvent } from './StepEvents';
 
 export const PICKUP_KINDS: readonly PickupKind[] = [
@@ -54,12 +54,16 @@ function platformBody(
     type: def.kind === 'moving' ? 'kinematic' : 'static',
     position: new planck.Vec2(def.centerX, def.centerY),
   });
+  const tag: FixtureTag = { kind: 'world', fighterId: 0, part: 'ground' };
+  // Tag the BODY as well as the fixture: switchActiveMap() sweeps the body
+  // list and must recognise every arena-owned body, including platforms.
+  body.setUserData(tag);
   body.createFixture(new planck.Box(def.width * 0.5, def.height * 0.5), {
     friction: 0.5,
     restitution: 0.05,
     filterCategoryBits: COLLISION_CATEGORY.WORLD,
     filterMaskBits: COLLISION_MASK.WORLD,
-    userData: { kind: 'world', fighterId: 0, part: 'ground' },
+    userData: tag,
   });
   return body;
 }
@@ -679,6 +683,30 @@ export function updateMapRuntime(
   decayTimers(ctx, dtSec);
 }
 
+/**
+ * True when the body belongs to the arena geometry (not a fighter, weapon or
+ * projectile). Checks the body tag first and falls back to the fixture tag, so
+ * an older builder that only tagged fixtures still gets cleaned up.
+ */
+function isArenaBody(body: planck.Body): boolean {
+  const data = body.getUserData() as { kind?: string } | null;
+  if (data !== null && data.kind === 'world') {
+    return true;
+  }
+  if (body.getType() === 'dynamic') {
+    return false;
+  }
+  let fixture = body.getFixtureList();
+  while (fixture !== null) {
+    const tag = fixture.getUserData() as { kind?: string } | null;
+    if (tag !== null && tag.kind === 'world') {
+      return true;
+    }
+    fixture = fixture.getNext();
+  }
+  return false;
+}
+
 export function switchActiveMap(
   ctx: PhysicsWorldContext,
   mapId: MapId,
@@ -690,12 +718,22 @@ export function switchActiveMap(
   for (let i = active.length - 1; i >= 0; i--) {
     ctx._projectilePool.release(active[i]);
   }
+  // Barrels own static bodies too: drop the bodies before clearing the list,
+  // otherwise the old arena's barrels survive the switch.
+  for (let i = 0; i < ctx._barrels.length; i++) {
+    const barrelBody = ctx._barrels[i].body;
+    if (barrelBody.isActive() || barrelBody.getFixtureList() !== null) {
+      ctx.world.destroyBody(barrelBody);
+    }
+  }
   ctx._barrels.length = 0;
+  // Sweep every arena-owned body (ground, walls, static/moving/crumble
+  // platforms, spike sensors, bounce pads, barrels). Fighter and projectile
+  // bodies are tagged 'fighter' / 'weapon' and are never touched here.
   let body = ctx.world.getBodyList();
   while (body !== null) {
     const next = body.getNext();
-    const data = body.getUserData() as { kind?: string } | null;
-    if (data !== null && data.kind === 'world') {
+    if (isArenaBody(body)) {
       ctx.world.destroyBody(body);
     }
     body = next;

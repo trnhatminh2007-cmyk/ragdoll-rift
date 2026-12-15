@@ -31,6 +31,7 @@ import {
 } from './hudIcons';
 import {
   createHudButton,
+  drawHudBackdrop,
   hitTestButton,
   hitTestRect,
   layoutHudButton,
@@ -57,6 +58,8 @@ export interface CombatHudHost {
   getWeaponTexture?(id: WeaponId): Texture | undefined;
   getUiTexture?(id: UiAssetId): Texture | undefined;
   getSkillTexture?(id: string): Texture | undefined;
+  shouldShowControlHint?(): boolean;
+  onControlHintDismissed?(): void;
 }
 
 export interface CombatHudCallbacks {
@@ -70,6 +73,7 @@ export interface CombatHudCallbacks {
 interface PlayerHudWidgets {
   readonly side: 1 | 2;
   readonly group: Container;
+  readonly backdrop: Graphics;
   readonly barBg: Graphics;
   readonly barGhost: Graphics;
   readonly barFill: Graphics;
@@ -141,6 +145,7 @@ export class CombatHud {
   private readonly p1: PlayerHudWidgets;
   private readonly p2: PlayerHudWidgets;
   private readonly topGroup = new Container();
+  private readonly topBackdrop = new Graphics();
   private readonly centerGroup = new Container();
   private readonly overlayGroup = new Container();
   private readonly bottomGroup = new Container();
@@ -258,15 +263,17 @@ export class CombatHud {
     this.roundBannerText.anchor.set(0.5, 0.5);
 
     this.controlsText = new Text({
-      text: STRINGS.CONTROLS_HINT_PVP,
+      text: STRINGS.CONTROLS_HINT_PVP_SHORT,
       style: new TextStyle({
         fontFamily: FONT_BODY,
         fontSize: 13,
-        fontWeight: '500',
+        fontWeight: '600',
         fill: PALETTE.PLAYER_ACCENT,
+        stroke: { color: 0x070b12, width: 3 },
       }),
     });
     this.controlsText.anchor.set(0.5, 1);
+    this.controlsText.visible = false;
 
     this.fpsText = new Text({
       text: '',
@@ -350,6 +357,7 @@ export class CombatHud {
 
     const primary = side === 1 ? PALETTE.PLAYER_PRIMARY : PALETTE.PLAYER2_PRIMARY;
     const group = new Container();
+    const backdrop = new Graphics();
     const barBg = new Graphics();
     const barGhost = new Graphics();
     const barFill = new Graphics();
@@ -479,11 +487,12 @@ export class CombatHud {
     );
     actionRow.addChild(ultContainer);
 
-    group.addChild(barBg, barGhost, barFill, barTicks, label, hpText, weaponText, actionRow);
+    group.addChild(backdrop, barBg, barGhost, barFill, barTicks, label, hpText, weaponText, actionRow);
 
     return {
       side,
       group,
+      backdrop,
       barBg,
       barGhost,
       barFill,
@@ -539,10 +548,19 @@ export class CombatHud {
     this.p2.label.text = label;
   }
 
-  /** Sync keycap badges on weapon slots, skill box, and ultimate box. */
+  /**
+   * Sync keycap badges on weapon slots, skill box, and ultimate box, and
+   * rebuild the controls hint so a remap shows up immediately.
+   */
   setKeyBindings(bindings: KeyBindings): void {
     this.keyBindings = { ...bindings };
     this.syncKeycapLabels();
+    this.refreshControlsHint();
+  }
+
+  /** Rebuild the bottom controls hint using compact keycaps. */
+  private refreshControlsHint(): void {
+    this.controlsText.text = STRINGS.CONTROLS_HINT_PVP_SHORT;
   }
 
   private syncKeycapLabels(): void {
@@ -591,7 +609,7 @@ export class CombatHud {
   }
 
   build(): void {
-    this.topGroup.addChild(this.scoreText, this.roundText, this.onlineStatusText);
+    this.topGroup.addChild(this.topBackdrop, this.scoreText, this.roundText, this.onlineStatusText);
     this.centerGroup.addChild(this.countdownText, this.roundBannerText);
 
     this.overlayPanelNine = this.makeNineSlice('panel_frame', 48);
@@ -656,6 +674,7 @@ export class CombatHud {
     this.onlineStatusText.position.set(0, compact ? 37 : 42);
 
     const scoreHalfW = compact ? 66 : 84;
+    drawHudBackdrop(this.topBackdrop, -scoreHalfW - 4, -4, scoreHalfW * 2 + 8, compact ? 52 : 58, 0x607d8b);
     const btnGap = compact ? 8 : 14;
     this.muteButton.position.set(
       vw * 0.5 - scoreHalfW - btnGap - CENTER_BTN_W,
@@ -748,8 +767,7 @@ export class CombatHud {
 
     this.bottomGroup.position.set(0, vh);
     this.controlsText.position.set(vw * 0.5, -PAD);
-    this.controlsText.text =
-      vw < 900 ? STRINGS.CONTROLS_HINT_PVP_SHORT : STRINGS.CONTROLS_HINT_PVP;
+    this.refreshControlsHint();
     this.fpsText.position.set(PAD, -PAD - 16);
     this.audioPromptText.position.set(vw - PAD, -PAD);
   }
@@ -796,6 +814,10 @@ export class CombatHud {
     const wepTotalW = LOADOUT_SLOT_COUNT * wepSize + (LOADOUT_SLOT_COUNT - 1) * wepGap;
     const totalRowW = wepTotalW + groupGap + abSize + abGap + abSize;
     const rowY = barY + BAR_HEIGHT + 6;
+    const bgW = Math.max(this.barWidth, totalRowW) + 16;
+    const bgX = isP1 ? -8 : -bgW + 8;
+    const colors = resolveFighterColors(this.host.colorblindMode, w.side);
+    drawHudBackdrop(w.backdrop, bgX, -6, bgW, rowY + abSize + 24, colors.primary);
     w.actionRow.position.set(isP1 ? 0 : -totalRowW, rowY);
 
     const wepStartX = isP1 ? 0 : abSize + abGap + abSize + groupGap;
@@ -1197,6 +1219,7 @@ export class CombatHud {
       if (!w.lastUltReady) {
         w.lastUltReady = true;
         w.ultPctText.style.fill = 0xffffff;
+        this.host.playSfx('ultimate_ready', 400, 0.85);
       }
     } else {
       w.ultGlowRing.visible = false;
@@ -1284,6 +1307,9 @@ export class CombatHud {
         state.duelPhase === 'fight' &&
         state.duelFightAnnounceSec > 0
       ) {
+        if (!this.countdownText.visible || this.countdownText.text !== STRINGS.DUEL_COUNTDOWN_GO) {
+          this.host.playSfx('round_start', 300, 0.9);
+        }
         this.countdownText.visible = true;
         this.countdownText.text = STRINGS.DUEL_COUNTDOWN_GO;
         this.roundBannerText.visible = false;
@@ -1336,27 +1362,29 @@ export class CombatHud {
     if (
       state.duelPhase === 'fight' &&
       !this.onboardingShown &&
-      this.viewportHeight > 520
+      this.viewportHeight > 520 &&
+      (this.host.shouldShowControlHint?.() ?? true)
     ) {
       this.onboardingShown = true;
-      this.onboardingHideAtMs = nowMs + 5200;
-      this.controlsText.text = STRINGS.ONBOARDING_HINT_PVP;
+      this.onboardingHideAtMs = nowMs + 5000;
+      this.controlsText.text = STRINGS.CONTROLS_HINT_PVP_SHORT;
+      this.controlsText.alpha = 1;
+      this.controlsText.visible = true;
     }
-    if (
-      this.onboardingShown &&
-      this.onboardingHideAtMs > 0 &&
-      nowMs >= this.onboardingHideAtMs
-    ) {
-      this.onboardingShown = false;
-      this.onboardingHideAtMs = 0;
-      this.controlsText.text =
-        this.viewportWidth < 900
-          ? STRINGS.CONTROLS_HINT_PVP_SHORT
-          : STRINGS.CONTROLS_HINT_PVP;
+    if (this.onboardingShown && this.onboardingHideAtMs > 0) {
+      const remMs = this.onboardingHideAtMs - nowMs;
+      if (remMs <= 0) {
+        this.onboardingHideAtMs = 0;
+        this.controlsText.alpha = 0;
+        this.controlsText.visible = false;
+        this.host.onControlHintDismissed?.();
+      } else if (remMs < 1200) {
+        this.controlsText.alpha = remMs / 1200;
+      }
     }
     if (state.duelPhase === 'match_over' && this.onboardingShown) {
-      this.onboardingShown = false;
       this.onboardingHideAtMs = 0;
+      this.controlsText.visible = false;
     }
   }
 
@@ -1431,12 +1459,9 @@ export class CombatHud {
     this.overlayGroup.visible = false;
     this.countdownText.visible = false;
     this.roundBannerText.visible = false;
-    this.onboardingShown = false;
     this.onboardingHideAtMs = 0;
-    this.controlsText.text =
-      this.viewportWidth < 900
-        ? STRINGS.CONTROLS_HINT_PVP_SHORT
-        : STRINGS.CONTROLS_HINT_PVP;
+    this.controlsText.visible = false;
+    this.refreshControlsHint();
     this.lastP1Wins = -1;
     this.lastP2Wins = -1;
     this.lastDuelRound = -1;

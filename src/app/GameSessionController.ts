@@ -5,7 +5,7 @@ import {
   type GameSettings,
 } from '../config/settings';
 import { STRINGS } from '../config/strings';
-import { DEFAULT_MAP_ID, MAP_ORDER, type MapId } from '../config/maps';
+import { DEFAULT_MAP_ID, type MapId } from '../config/maps';
 import { WEAPONS, WEAPON_SLOT_ORDER, type WeaponId } from '../config/weapons';
 import { ULTIMATE_MAX } from '../config/constants';
 import { FixedTimestep } from '../core/FixedTimestep';
@@ -24,7 +24,9 @@ import { ArenaScene, type CombatSceneRenderState } from '../scenes/ArenaScene';
 import { CrazyManager } from '../sdk/CrazyManager';
 import { Telemetry } from '../sdk/Telemetry';
 import {
+  CONTROL_HINT_SEEN_KEY,
   createHybridStorage,
+  ONBOARDING_SAVE_KEY,
   SETTINGS_SAVE_KEY,
   WEAPON_UNLOCK_SAVE_KEY,
   type KeyValueStore,
@@ -33,11 +35,13 @@ import { loadGameFonts } from '../ui/fonts';
 import { ArmoryModal } from '../ui/ArmoryModal';
 import { HomeHubOverlay } from '../ui/HomeHubOverlay';
 import { LoadoutScreen } from '../ui/LoadoutScreen';
+import { OnboardingOverlay } from '../ui/OnboardingOverlay';
 import { OnlineLobbyModal } from '../ui/OnlineLobbyModal';
 import { PauseModal } from '../ui/PauseModal';
 import { installRotateOverlay } from '../ui/RotateOverlay';
 import { SettingsModal } from '../ui/SettingsModal';
 import { TrainingToolbar } from '../ui/TrainingToolbar';
+import { showToast } from '../ui/toast';
 import { isTouchOnlyDevice } from '../ui/touch';
 import { CombatLoop } from './CombatLoop';
 import { loadSettings, parseWorldOptions } from './worldOptions';
@@ -77,6 +81,8 @@ export class GameSessionController {
   private loadoutScreen!: LoadoutScreen;
   private onlineLobbyModal!: OnlineLobbyModal;
   private homeHub: HomeHubOverlay | null = null;
+  private onboarding: OnboardingOverlay | null = null;
+  private screenCurtain: HTMLDivElement | null = null;
   private readonly unlocks = new WeaponUnlocks();
   private readonly loadout = new LoadoutState();
   private readonly onlineClient = new OnlineClient();
@@ -86,7 +92,6 @@ export class GameSessionController {
   private trainingToolbar: TrainingToolbar | null = null;
   private sessionMode: 'local' | 'vs_ai' | 'training' | 'online' = 'local';
   private botDifficulty: BotDifficulty = 'normal';
-  private hasPlayedVsAi = false;
   private onlineFlowMode: 'none' | 'human' | 'bot' = 'none';
   private onlineLocalPlayerIndex: 0 | 1 = 0;
   private quickMatchSearching = false;
@@ -170,7 +175,12 @@ export class GameSessionController {
       this.audioManager,
     );
     this.arenaScene.setColorblindMode(this.settings.colorblindMode);
+    this.arenaScene.setControlHintPersistence(
+      () => this.storage.read(CONTROL_HINT_SEEN_KEY) !== '1',
+      () => this.storage.write(CONTROL_HINT_SEEN_KEY, '1'),
+    );
     this.arenaScene.setLobbyMode(true);
+    this.audioManager.setBgmTrack?.('menu');
 
     this.buildModals();
     this.combatRenderState = this.createCombatRenderState();
@@ -250,6 +260,32 @@ export class GameSessionController {
   // Match lifecycle
   // ---------------------------------------------------------------------
 
+  private flashScreenTransition(): void {
+    if (typeof document === 'undefined' || typeof this.mountElement.appendChild !== 'function') {
+      return;
+    }
+    if (this.screenCurtain === null) {
+      const curtain = document.createElement('div');
+      curtain.id = 'screen-fade-curtain';
+      curtain.style.cssText =
+        'position:absolute;inset:0;z-index:80;pointer-events:none;background:#070b12;opacity:0;transition:opacity 200ms ease-out';
+      this.mountElement.appendChild(curtain);
+      this.screenCurtain = curtain;
+    }
+    const el = this.screenCurtain;
+    el.style.transition = 'none';
+    el.style.opacity = '0.72';
+    void el.offsetWidth;
+    el.style.transition = 'opacity 200ms ease-out';
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        el.style.opacity = '0';
+      });
+    } else {
+      el.style.opacity = '0';
+    }
+  }
+
   private selectMap(mapId: MapId): void {
     this.selectedMapId = mapId;
     this.physicsWorld?.setActiveMap(mapId);
@@ -259,12 +295,15 @@ export class GameSessionController {
   }
 
   private startMatch(): void {
+    this.flashScreenTransition();
+    this.audioManager.setBgmTrack?.(this.selectedMapId);
     this.physicsWorld?.setActiveMap(this.selectedMapId);
     this.arenaScene?.setActiveMapById(this.selectedMapId);
     this.paused = false;
     this.pauseModal.hide();
     this.armoryModal.hide();
     this.loadoutScreen.hide();
+    this.onboarding?.hide();
     this.arenaScene.setLobbyMode(false);
     this.attractMode = false;
     this.homeHub?.hide();
@@ -316,6 +355,8 @@ export class GameSessionController {
   }
 
   private returnToMenu(): void {
+    this.flashScreenTransition();
+    this.audioManager.setBgmTrack?.('menu');
     this.stopOnlineTimers();
     this.onlineClient.disconnect();
     this.onlineFlowMode = 'none';
@@ -331,6 +372,7 @@ export class GameSessionController {
     this.pauseModal.hide();
     this.armoryModal.hide();
     this.loadoutScreen.hide();
+    this.onboarding?.hide();
     this.duelManager.reset();
     this.physicsWorld.resetArena();
     this.loop.resetForRestart();
@@ -364,6 +406,7 @@ export class GameSessionController {
 
   /** Open the P1/P2 arsenal picker over the live arena. */
   private openLoadout(): void {
+    this.flashScreenTransition();
     this.attractMode = true;
     this.arenaScene.setLobbyMode(true);
     this.homeHub?.hide();
@@ -376,6 +419,8 @@ export class GameSessionController {
   }
 
   private closeLoadoutToMenu(): void {
+    this.flashScreenTransition();
+    this.audioManager.setBgmTrack?.('menu');
     this.stopOnlineTimers();
     this.onlineClient.disconnect();
     this.onlineFlowMode = 'none';
@@ -390,39 +435,6 @@ export class GameSessionController {
     this.arenaScene.setP2Label(STRINGS.DUEL_P2);
   }
 
-  /** First VS AI press starts Quick Play immediately (1 click); later presses open Loadout. */
-  private startVsAiEntry(): void {
-    if (!this.hasPlayedVsAi) {
-      this.hasPlayedVsAi = true;
-      this.startQuickPlayVsAi();
-      return;
-    }
-    this.openVsAiLoadout();
-  }
-
-  private startQuickPlayVsAi(): void {
-    this.stopOnlineTimers();
-    this.onlineClient.disconnect();
-    this.onlineFlowMode = 'none';
-    this.sessionMode = 'vs_ai';
-    this.botDifficulty = 'normal';
-    const randomMap = MAP_ORDER[Math.floor(Math.random() * MAP_ORDER.length)];
-    this.selectMap(randomMap);
-    this.weaponSystem.setLoadout(0, [
-      WEAPON_SLOT_ORDER[0],
-      WEAPON_SLOT_ORDER[1],
-      WEAPON_SLOT_ORDER[2],
-    ]);
-    this.weaponSystem.setLoadout(1, this.pickBotLoadout());
-    this.botAi.setDifficulty('normal');
-    this.loop.setOnlineMode('bot', null, null, this.botAi);
-    this.loop.setBotLabel(this.botLabelForDifficulty());
-    this.telemetry.track('mode_selected', { mode: 'vs_ai_quick' });
-    this.startMatch();
-    this.botAi.setMap(this.physicsWorld.activeMap);
-    this.arenaScene.setP2Label(this.botLabelForDifficulty());
-  }
-
   private openLoadoutFromVictory(): void {
     if (this.sessionMode === 'vs_ai') {
       this.openVsAiLoadout();
@@ -435,6 +447,7 @@ export class GameSessionController {
 
   /** VS AI: P1 pick 3 weapons plus map and bot difficulty. */
   private openVsAiLoadout(): void {
+    this.flashScreenTransition();
     this.stopOnlineTimers();
     this.onlineClient.disconnect();
     this.onlineFlowMode = 'none';
@@ -451,6 +464,23 @@ export class GameSessionController {
     this.loadout.reset();
     this.loadoutScreen.show('vs_ai', 0, this.botDifficulty);
     this.crazy.gameplayStart();
+    this.maybeShowOnboarding();
+  }
+
+  /** First-run tutorial: once per browser, persisted under its own key. */
+  private maybeShowOnboarding(): void {
+    if (this.storage.read(ONBOARDING_SAVE_KEY) === '1') {
+      return;
+    }
+    if (this.onboarding === null) {
+      this.onboarding = new OnboardingOverlay(this.mountElement, {
+        onDone: () => {
+          this.storage.write(ONBOARDING_SAVE_KEY, '1');
+          this.onboarding?.hide();
+        },
+      });
+    }
+    this.onboarding.show();
   }
 
   private botLabelForDifficulty(): string {
@@ -478,6 +508,8 @@ export class GameSessionController {
 
   /** Training room: sandbag P2, all 12 weapons, instant map swapping. */
   private startTraining(): void {
+    this.flashScreenTransition();
+    this.audioManager.setBgmTrack?.(this.selectedMapId);
     this.stopOnlineTimers();
     this.onlineClient.disconnect();
     this.onlineFlowMode = 'none';
@@ -523,6 +555,7 @@ export class GameSessionController {
     toolbar.setMap(this.selectedMapId);
     toolbar.updateCombo(0, 0);
     toolbar.show();
+    this.maybeShowOnboarding();
     this.telemetry.track('mode_selected', { mode: 'training' });
     this.crazy.gameplayStart();
   }
@@ -548,6 +581,7 @@ export class GameSessionController {
       return;
     }
     this.selectMap(mapId);
+    this.audioManager.setBgmTrack?.(mapId);
     this.trainingToolbar?.setMap(mapId);
     this.resetTraining();
   }
@@ -651,8 +685,9 @@ export class GameSessionController {
   }
 
   /**
-   * Rewarded-ad weapon unlock. With the real SDK enabled this waits for the
-   * reward callback; offline/dev builds simulate a short ad then grant it.
+   * Rewarded-ad weapon unlock. The default web build has no ad SDK, so it
+   * refuses to unlock silently: it shows the CrazyGames notice and leaves the
+   * ownership untouched. Only `?devunlock=1` on a dev build grants instantly.
    */
   private requestWeaponUnlock(weaponId: WeaponId): void {
     if (this.unlocks.isUnlocked(weaponId) || this.unlockInFlight) {
@@ -671,13 +706,28 @@ export class GameSessionController {
       });
       this.finishUnlockUi();
     };
-    if (import.meta.env.DEV || !this.crazy.isEnabled) {
+    if (this.crazy.isEnabled) {
+      this.crazy.requestRewardedAd('weapon_unlock', grant, () => {
+        this.finishUnlockUi();
+      });
+      return;
+    }
+    if (import.meta.env.DEV && this.devUnlockAllowed()) {
       window.setTimeout(grant, 650);
       return;
     }
-    this.crazy.requestRewardedAd('weapon_unlock', grant, () => {
-      this.finishUnlockUi();
-    });
+    showToast(this.mountElement, STRINGS.ARMORY_AD_GAMING_ONLY);
+    this.finishUnlockUi();
+  }
+
+  /** Dev-only escape hatch: `?devunlock=1` grants ad unlocks without an ad. */
+  private devUnlockAllowed(): boolean {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return (
+      new URLSearchParams(window.location.search).get('devunlock') === '1'
+    );
   }
 
   private finishUnlockUi(): void {
@@ -830,7 +880,7 @@ export class GameSessionController {
       this.mountElement,
       {
         onLocal: () => this.startLocalMatch(),
-        onVsAi: () => this.startVsAiEntry(),
+        onVsAi: () => this.openVsAiLoadout(),
         onTraining: () => this.startTraining(),
         onOnline: () => this.openOnlineLobby(),
         onArmory: () => this.openArmory(),

@@ -1,6 +1,13 @@
 import { Howl, Howler, type HowlOptions } from 'howler';
 import type { WeaponId } from '../config/constants';
 
+export type BgmTrackId =
+  | 'menu'
+  | 'rift_colosseum'
+  | 'sky_bridges'
+  | 'magma_foundry'
+  | 'cyber_lab';
+
 export type SfxId =
   | 'swing_knight_sword'
   | 'swing_war_hammer'
@@ -31,7 +38,11 @@ export type SfxId =
   | 'bumper_boing'
   | 'parry_clang'
   | 'laser_gate'
-  | 'meteor_impact';
+  | 'meteor_impact'
+  | 'ultimate_ready'
+  | 'ultimate_cast'
+  | 'round_start'
+  | 'ko';
 
 export interface AudioPlayOptions {
   rate?: number;
@@ -46,6 +57,7 @@ export interface AudioController {
   playSfx(id: SfxId, options?: AudioPlayOptions): void;
   startBgm(): void;
   stopBgm(): void;
+  setBgmTrack?(track: BgmTrackId): void;
   setMuted(muted: boolean): void;
   toggleMute(): boolean;
   getSfxVolume(): number;
@@ -104,6 +116,15 @@ const DEFAULT_SFX_VOLUME = 0.75;
 const DEFAULT_BGM_VOLUME = 0.35;
 const MIN_PLAYBACK_RATE = 0.5;
 const MAX_PLAYBACK_RATE = 4.0;
+/** P2.6: short, cheap BGM dip so impact cues read on top of the loop. */
+const BGM_DUCK_DURATION_MS = 180;
+const BGM_DUCK_VOLUME_SCALE = 0.45;
+const BGM_DUCK_SFX: ReadonlySet<SfxId> = new Set<SfxId>([
+  'hit',
+  'death',
+  'ultimate_cast',
+  'ko',
+]);
 
 const SFX_IDS: readonly SfxId[] = [
   'swing_knight_sword',
@@ -136,6 +157,10 @@ const SFX_IDS: readonly SfxId[] = [
   'parry_clang',
   'laser_gate',
   'meteor_impact',
+  'ultimate_ready',
+  'ultimate_cast',
+  'round_start',
+  'ko',
 ];
 
 const SFX_PATHS: Readonly<Record<SfxId, string>> = {
@@ -169,9 +194,19 @@ const SFX_PATHS: Readonly<Record<SfxId, string>> = {
   parry_clang: './assets/audio/parry_clang.mp3',
   laser_gate: './assets/audio/laser_gate.mp3',
   meteor_impact: './assets/audio/meteor_impact.mp3',
+  ultimate_ready: './assets/audio/ultimate_ready.mp3',
+  ultimate_cast: './assets/audio/ultimate_cast.mp3',
+  round_start: './assets/audio/round_start.mp3',
+  ko: './assets/audio/ko.mp3',
 };
 
-const BGM_PATH = './assets/audio/bgm.mp3';
+const BGM_PATHS: Readonly<Record<BgmTrackId, string>> = {
+  menu: './assets/audio/bgm_menu.mp3',
+  rift_colosseum: './assets/audio/bgm_rift_colosseum.mp3',
+  sky_bridges: './assets/audio/bgm_sky_bridges.mp3',
+  magma_foundry: './assets/audio/bgm_magma_foundry.mp3',
+  cyber_lab: './assets/audio/bgm_cyber_lab.mp3',
+};
 
 /** Single source of truth shared by main.ts (simulation) and ArenaScene. */
 export const WEAPON_SWING_SFX: Readonly<Record<WeaponId, SfxId>> = {
@@ -267,13 +302,21 @@ export class AudioManager implements AudioController {
     parry_clang: null,
     laser_gate: null,
     meteor_impact: null,
+    ultimate_ready: null,
+    ultimate_cast: null,
+    round_start: null,
+    ko: null,
   };
   private bgm: HowlInstance | null = null;
+  private activeBgmTrack: BgmTrackId = 'menu';
+  private readonly bgmTracks: Partial<Record<BgmTrackId, HowlInstance>> = {};
   private sfxVolume: number;
   private bgmVolume: number;
   private _isMuted: boolean;
   private _isUnlocked = false;
   private destroyed = false;
+  /** One in-flight duck window at a time; null when BGM sits at full volume. */
+  private bgmDuckTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options?: AudioManagerOptions) {
     this.isIOS = options?.isIOS ?? isIOSDevice(options?.navigator);
@@ -359,6 +402,11 @@ export class AudioManager implements AudioController {
     if (options?.rate !== undefined && Number.isFinite(options.rate)) {
       howl.rate(clampRate(options.rate), soundId);
     }
+
+    // P2.6: ducking is coalesced (one timer per window) and a no-op without BGM.
+    if (BGM_DUCK_SFX.has(id)) {
+      this.duckBgm();
+    }
   }
 
   startBgm(): void {
@@ -383,6 +431,40 @@ export class AudioManager implements AudioController {
     }
 
     this.bgm.stop();
+  }
+
+  setBgmTrack(track: BgmTrackId): void {
+    if (this.destroyed) {
+      return;
+    }
+    if (this.activeBgmTrack === track && this.bgm !== null) {
+      if (!this._isMuted && this._isUnlocked && !this.bgm.playing()) {
+        this.bgm.volume(this.bgmVolume);
+        this.bgm.play();
+      }
+      return;
+    }
+    const wasPlaying = this.bgm?.playing() ?? false;
+    this.bgm?.stop();
+    this.activeBgmTrack = track;
+    if (!this.howlsCreated || this.howlFactory === null) {
+      return;
+    }
+    let next = this.bgmTracks[track];
+    if (next === undefined) {
+      next = this.howlFactory({
+        src: [BGM_PATHS[track]],
+        loop: true,
+        volume: this.bgmVolume,
+        html5: this.isIOS,
+      });
+      this.bgmTracks[track] = next;
+    }
+    this.bgm = next;
+    if (!this._isMuted && (this._isUnlocked || wasPlaying)) {
+      next.volume(this.bgmVolume);
+      next.play();
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -431,6 +513,9 @@ export class AudioManager implements AudioController {
 
     this.bgmVolume = clampUnitVolume(volume, this.bgmVolume);
     this.bgm?.volume(this.bgmVolume);
+    for (const key of Object.keys(this.bgmTracks) as BgmTrackId[]) {
+      this.bgmTracks[key]?.volume(this.bgmVolume);
+    }
   }
 
   destroy(): void {
@@ -440,10 +525,23 @@ export class AudioManager implements AudioController {
 
     this.destroyed = true;
 
+    if (this.bgmDuckTimer !== null) {
+      clearTimeout(this.bgmDuckTimer);
+      this.bgmDuckTimer = null;
+    }
+
     if (this.bgm !== null) {
       this.bgm.stop();
       this.bgm.unload();
       this.bgm = null;
+    }
+    for (const key of Object.keys(this.bgmTracks) as BgmTrackId[]) {
+      const trackHowl = this.bgmTracks[key];
+      if (trackHowl !== undefined) {
+        trackHowl.stop();
+        trackHowl.unload();
+        delete this.bgmTracks[key];
+      }
     }
 
     for (const id of SFX_IDS) {
@@ -454,6 +552,25 @@ export class AudioManager implements AudioController {
         this.sfxMap[id] = null;
       }
     }
+  }
+
+  private duckBgm(): void {
+    if (this.destroyed || this._isMuted || this.bgm === null) {
+      return;
+    }
+    if (this.bgmDuckTimer !== null) {
+      // A hit landed inside the current dip: keep the existing window instead of
+      // scheduling another timer (zero per-frame allocation).
+      return;
+    }
+    this.bgm.volume(this.bgmVolume * BGM_DUCK_VOLUME_SCALE);
+    this.bgmDuckTimer = setTimeout(() => {
+      this.bgmDuckTimer = null;
+      if (this.destroyed) {
+        return;
+      }
+      this.bgm?.volume(this.bgmVolume);
+    }, BGM_DUCK_DURATION_MS);
   }
 
   private createHowls(): void {
@@ -469,12 +586,14 @@ export class AudioManager implements AudioController {
         html5: this.isIOS,
       });
     }
-    this.bgm = factory({
-      src: [BGM_PATH],
+    const initialBgm = factory({
+      src: [BGM_PATHS[this.activeBgmTrack]],
       loop: true,
       volume: this.bgmVolume,
       html5: this.isIOS,
     });
+    this.bgmTracks[this.activeBgmTrack] = initialBgm;
+    this.bgm = initialBgm;
     this.applyGlobalMute(this._isMuted);
   }
 

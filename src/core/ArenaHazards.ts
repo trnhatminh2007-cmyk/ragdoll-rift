@@ -151,6 +151,9 @@ export function createStaticBox(
     opts?.hazardId !== undefined
       ? { kind: 'world', fighterId: 0, part, hazardId: opts.hazardId }
       : { kind: 'world', fighterId: 0, part };
+  // Tag the BODY, not only the fixture: switchActiveMap() sweeps body userData
+  // to destroy the previous arena, and fixtures alone leave invisible walls.
+  body.setUserData(tag);
   body.createFixture(new planck.Box(halfW, halfH), {
     isSensor: opts?.isSensor === true,
     friction: part === 'ground' ? 0.5 : 0.2,

@@ -30,6 +30,15 @@ const DAMAGE_TIER_LIGHT = 8;
 const DAMAGE_TIER_HEAVY = 25;
 const MAX_SHOCKWAVE_RINGS = 16;
 const MAX_VFX_ANIM_SLOTS = 48;
+/** P2.2: hits on the same target inside this window share one number. */
+const DAMAGE_POPUP_MERGE_WINDOW_SEC = 0.15;
+/** P2.2: hard cap on concurrent damage numbers (status popups excluded). */
+const MAX_CONCURRENT_DAMAGE_POPUPS = 6;
+const POPUP_RISE_NORMAL_PX = -54;
+const POPUP_RISE_CRIT_PX = -68;
+const POPUP_DRIFT_SPREAD_PX = 22;
+const POPUP_DRIFT_LIFT_PX = 12;
+const POPUP_FALLBACK_SEED_COUNT = 97;
 
 type ParticleKind = 'spark' | 'smoke' | 'shard';
 
@@ -65,6 +74,27 @@ export interface PooledDamagePopup {
   lifeSec: number;
   maxLifeSec: number;
   popScale: number;
+  targetId?: number;
+  accumulated?: number;
+  isStatusPopup?: boolean;
+  critLatch?: boolean;
+  ageSec?: number;
+  spawnX?: number;
+  spawnY?: number;
+  driftX?: number;
+  driftY?: number;
+}
+
+interface TrackedDamagePopup extends PooledDamagePopup {
+  targetId: number;
+  accumulated: number;
+  isStatusPopup: boolean;
+  critLatch: boolean;
+  ageSec: number;
+  spawnX: number;
+  spawnY: number;
+  driftX: number;
+  driftY: number;
 }
 
 export interface ProjectileVisualSlot {
@@ -131,6 +161,9 @@ export abstract class VfxSpawnBase {
   protected readonly activeDamagePopups: PooledDamagePopup[] = [];
   protected shakeIntensityPx = 0;
   protected shardColorCursor = 0;
+  protected popupFallbackSeed = 0;
+  protected popupDriftX = 0;
+  protected popupDriftY = 0;
 
   protected constructor(protected readonly host: VfxRendererHost) {}
 
@@ -508,62 +541,50 @@ export abstract class VfxSpawnBase {
     return this.damagePopupPool.acquire();
   }
 
+  /**
+   * P2.2: one damage number per target per 150 ms. Rapid combo hits accumulate
+   * into the live popup instead of stacking new ones, and at most
+   * `MAX_CONCURRENT_DAMAGE_POPUPS` damage numbers stay on screen (status
+   * popups such as "+25 HP"/"FURY" are never recycled by this cap).
+   */
   protected spawnDamagePopup(
     worldX: number,
     worldY: number,
     amount: number,
     isCrit: boolean,
     isPlayerTarget: boolean,
+    targetId = -1,
   ): void {
-    const popup = this.acquireRecycledDamagePopup();
-    if (popup === null) {
+    if (this.damagePopupPool === null) {
       return;
     }
-    const screenX =
-      this.host.offsetX +
-      worldX * this.host.scalePxPerMeter +
-      (Math.random() - 0.5) * 18 * this.host.scaleRatio;
-    const screenY =
-      this.host.offsetY +
-      ((this.host.arenaHeightM ?? ARENA_HEIGHT_M) - worldY) * this.host.scalePxPerMeter -
-      14 * this.host.scaleRatio;
 
-    if (isPlayerTarget) {
-      popup.text.style = this.popupPlayerHitStyle;
-      popup.text.text = `-${Math.round(amount)}`;
-      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC;
-      popup.popScale = 1.25;
-    } else if (isCrit) {
-      popup.text.style = this.popupCritStyle;
-      popup.text.text = `${STRINGS.CRIT_POPUP_PREFIX}${Math.round(amount)}!`;
-      popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
-      popup.popScale = 1.5;
-    } else if (amount < DAMAGE_TIER_LIGHT) {
-      popup.text.style = this.popupLightStyle;
-      popup.text.text = `${Math.round(amount)}`;
-      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC * 0.8;
-      popup.popScale = 0.95;
-    } else if (amount >= DAMAGE_TIER_HEAVY) {
-      popup.text.style = this.popupHeavyStyle;
-      popup.text.text = `${Math.round(amount)}`;
-      popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
-      popup.popScale = 1.36;
-    } else {
-      popup.text.style = this.popupNormalStyle;
-      popup.text.text = `${Math.round(amount)}`;
-      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC;
-      popup.popScale = 1.2;
+    const live = this.findDamagePopup(targetId, DAMAGE_POPUP_MERGE_WINDOW_SEC);
+    if (live !== null) {
+      this.accumulateDamagePopup(live, amount, isCrit, isPlayerTarget);
+      return;
     }
 
-    popup.vx = (Math.random() - 0.5) * 24 * this.host.scaleRatio;
-    popup.vy = (isCrit ? -68 : -54) * this.host.scaleRatio;
-    popup.lifeSec = popup.maxLifeSec;
-    popup.text.tint = 0xffffff;
-    popup.text.position.set(screenX, screenY);
-    popup.text.scale.set(popup.popScale * this.host.scaleRatio);
-    popup.text.alpha = 1;
-    popup.text.visible = true;
-    this.activeDamagePopups.push(popup);
+    if (this.countActiveDamagePopups() >= MAX_CONCURRENT_DAMAGE_POPUPS) {
+      const sameTarget = this.findDamagePopup(
+        targetId,
+        Number.POSITIVE_INFINITY,
+      );
+      if (sameTarget !== null) {
+        this.accumulateDamagePopup(sameTarget, amount, isCrit, isPlayerTarget);
+        return;
+      }
+      this.recycleOldestDamagePopup();
+    }
+
+    this.spawnTrackedDamagePopup(
+      worldX,
+      worldY,
+      amount,
+      isCrit,
+      isPlayerTarget,
+      targetId,
+    );
   }
 
   protected spawnStatusPopup(
@@ -595,6 +616,234 @@ export abstract class VfxSpawnBase {
     popup.text.alpha = 1;
     popup.text.visible = true;
     this.activeDamagePopups.push(popup);
+    this.trackDamagePopup(popup, -1, 0, true, false, screenX, screenY, 0, 0);
+  }
+
+  private findDamagePopup(
+    targetId: number,
+    maxAgeSec: number,
+  ): PooledDamagePopup | null {
+    if (targetId < 0) {
+      return null;
+    }
+    for (let i = 0; i < this.activeDamagePopups.length; i++) {
+      const track = this.activeDamagePopups[i] as TrackedDamagePopup;
+      if (track.isStatusPopup === true || track.targetId !== targetId) {
+        continue;
+      }
+      if (track.ageSec > maxAgeSec) {
+        continue;
+      }
+      return this.activeDamagePopups[i];
+    }
+    return null;
+  }
+
+  private countActiveDamagePopups(): number {
+    let count = 0;
+    for (let i = 0; i < this.activeDamagePopups.length; i++) {
+      const popup = this.activeDamagePopups[i] as TrackedDamagePopup;
+      if (popup.isStatusPopup !== true) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private recycleOldestDamagePopup(): void {
+    for (let i = 0; i < this.activeDamagePopups.length; i++) {
+      const popup = this.activeDamagePopups[i];
+      if ((popup as TrackedDamagePopup).isStatusPopup === true) {
+        continue;
+      }
+      this.activeDamagePopups.splice(i, 1);
+      this.damagePopupPool?.release(popup);
+      return;
+    }
+  }
+
+  private spawnTrackedDamagePopup(
+    worldX: number,
+    worldY: number,
+    amount: number,
+    isCrit: boolean,
+    isPlayerTarget: boolean,
+    targetId: number,
+  ): void {
+    const pool = this.damagePopupPool;
+    if (pool === null) {
+      return;
+    }
+
+    let seed = targetId;
+    if (seed < 0) {
+      seed = this.popupFallbackSeed;
+      this.popupFallbackSeed =
+        (this.popupFallbackSeed + 1) % POPUP_FALLBACK_SEED_COUNT;
+    }
+    this.computePopupDrift(seed);
+
+    const ratio = this.host.scaleRatio;
+    const arenaHeight = this.host.arenaHeightM ?? ARENA_HEIGHT_M;
+    const screenX =
+      this.host.offsetX + worldX * this.host.scalePxPerMeter + this.popupDriftX;
+    const screenY =
+      this.host.offsetY +
+      (arenaHeight - worldY) * this.host.scalePxPerMeter -
+      14 * ratio +
+      this.popupDriftY;
+
+    const popup = pool.acquire();
+    this.styleDamagePopup(popup, amount, isCrit, isPlayerTarget);
+    popup.text.tint = 0xffffff;
+    popup.vx = this.popupDriftX * 0.45;
+    popup.vy = (isCrit ? POPUP_RISE_CRIT_PX : POPUP_RISE_NORMAL_PX) * ratio;
+    popup.lifeSec = popup.maxLifeSec;
+    popup.text.position.set(screenX, screenY);
+    popup.text.scale.set(popup.popScale * ratio);
+    popup.text.alpha = 1;
+    popup.text.visible = true;
+    this.activeDamagePopups.push(popup);
+    this.trackDamagePopup(
+      popup,
+      targetId,
+      amount,
+      false,
+      isCrit,
+      screenX,
+      screenY,
+      this.popupDriftX,
+      this.popupDriftY,
+    );
+  }
+
+  private accumulateDamagePopup(
+    popup: PooledDamagePopup,
+    amount: number,
+    isCrit: boolean,
+    isPlayerTarget: boolean,
+  ): void {
+    const track = popup as TrackedDamagePopup;
+    if (track.isStatusPopup === true) {
+      return;
+    }
+    track.accumulated += amount;
+    track.critLatch = track.critLatch || isCrit;
+    track.ageSec = 0;
+
+    this.styleDamagePopup(
+      popup,
+      track.accumulated,
+      track.critLatch,
+      isPlayerTarget,
+    );
+    popup.text.tint = 0xffffff;
+    popup.lifeSec = popup.maxLifeSec;
+    popup.text.position.set(track.spawnX, track.spawnY);
+    popup.vx = track.driftX * 0.45;
+    popup.vy =
+      (track.critLatch ? POPUP_RISE_CRIT_PX : POPUP_RISE_NORMAL_PX) *
+      this.host.scaleRatio;
+    popup.text.alpha = 1;
+    popup.text.visible = true;
+  }
+
+  private styleDamagePopup(
+    popup: PooledDamagePopup,
+    amount: number,
+    isCrit: boolean,
+    isPlayerTarget: boolean,
+  ): void {
+    const text = popup.text;
+    if (isPlayerTarget) {
+      text.style = this.popupPlayerHitStyle;
+      text.text = `-${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC;
+      popup.popScale = 1.25;
+    } else if (isCrit) {
+      text.style = this.popupCritStyle;
+      text.text = `${STRINGS.CRIT_POPUP_PREFIX}${Math.round(amount)}!`;
+      popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
+      popup.popScale = 1.5;
+    } else if (amount < DAMAGE_TIER_LIGHT) {
+      text.style = this.popupLightStyle;
+      text.text = `${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC * 0.8;
+      popup.popScale = 0.95;
+    } else if (amount >= DAMAGE_TIER_HEAVY) {
+      text.style = this.popupHeavyStyle;
+      text.text = `${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_CRIT_LIFE_SEC;
+      popup.popScale = 1.36;
+    } else {
+      text.style = this.popupNormalStyle;
+      text.text = `${Math.round(amount)}`;
+      popup.maxLifeSec = POPUP_NORMAL_LIFE_SEC;
+      popup.popScale = 1.2;
+    }
+  }
+
+  private computePopupDrift(seed: number): void {
+    const hashed = Math.imul(seed + 1, 2654435761) >>> 0;
+    const ratio = this.host.scaleRatio;
+    this.popupDriftX =
+      ((hashed & 0xff) / 255 - 0.5) * POPUP_DRIFT_SPREAD_PX * ratio;
+    this.popupDriftY =
+      -((hashed >>> 8) & 0xff) / 255 * POPUP_DRIFT_LIFT_PX * ratio;
+  }
+
+  private trackDamagePopup(
+    popup: PooledDamagePopup,
+    targetId: number,
+    accumulated: number,
+    isStatusPopup: boolean,
+    critLatch: boolean,
+    spawnX: number,
+    spawnY: number,
+    driftX: number,
+    driftY: number,
+  ): void {
+    const track = popup as TrackedDamagePopup;
+    track.targetId = targetId;
+    track.accumulated = accumulated;
+    track.isStatusPopup = isStatusPopup;
+    track.critLatch = critLatch;
+    track.ageSec = 0;
+    track.spawnX = spawnX;
+    track.spawnY = spawnY;
+    track.driftX = driftX;
+    track.driftY = driftY;
+  }
+
+  updateDamagePopups(dtSec: number): void {
+    if (this.damagePopupPool === null || this.activeDamagePopups.length === 0) {
+      return;
+    }
+
+    let i = 0;
+    while (i < this.activeDamagePopups.length) {
+      const popup = this.activeDamagePopups[i];
+      (popup as TrackedDamagePopup).ageSec += dtSec;
+      popup.lifeSec -= dtSec;
+      if (popup.lifeSec <= 0 || this.isOffScreen(popup.text.x, popup.text.y)) {
+        this.activeDamagePopups.splice(i, 1);
+        this.damagePopupPool.release(popup);
+        continue;
+      }
+
+      popup.text.x += popup.vx * dtSec;
+      popup.text.y += popup.vy * dtSec;
+      popup.vy *= Math.exp(-3.2 * dtSec);
+
+      const t = 1 - popup.lifeSec / popup.maxLifeSec;
+      const scaleT = t < 0.2 ? t / 0.2 : 1;
+      const currentScale =
+        (popup.popScale + (1 - popup.popScale) * scaleT) *
+        this.host.scaleRatio;
+      popup.text.scale.set(currentScale);
+      popup.text.alpha = t < 0.55 ? 1 : (1 - t) / 0.45;
+      i += 1;
+    }
   }
 
   buildDamagePopupPool(): void {

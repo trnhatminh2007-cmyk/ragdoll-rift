@@ -24,10 +24,19 @@ All audio assets below live in `public/assets/audio/` and are loaded via relativ
 | `public/assets/audio/victory.mp3` | SFX | Six-note victory fanfare | 44100 Hz, MP3 mono (96 kbps) | 1.600s | 20,107 bytes (19.64 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift; swappable 1:1 with Freesound CC0 / FMA CC0 assets in `public/assets/audio/` |
 | `public/assets/audio/game_over.mp3` | SFX | Descending minor game-over sting | 44100 Hz, MP3 mono (96 kbps) | 1.250s | 15,718 bytes (15.35 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift; swappable 1:1 with Freesound CC0 / FMA CC0 assets in `public/assets/audio/` |
 | `public/assets/audio/bgm.mp3` | BGM | 128 BPM 24-bar seamless chiptune/arcade combat loop | 44100 Hz, MP3 mono (48 kbps) | 45.000s | 270,437 bytes (264.10 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift; swappable 1:1 with Freesound CC0 / FMA CC0 assets in `public/assets/audio/` |
+| `public/assets/audio/bgm_menu.mp3` | BGM | 104 BPM 16-bar chill lobby theme | 44100 Hz, MP3 mono (48 kbps) | 36.923s | 222,006 bytes (216.80 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/bgm_rift_colosseum.mp3` | BGM | 128 BPM 16-bar Rift Colosseum battle theme | 44100 Hz, MP3 mono (48 kbps) | 30.000s | 180,472 bytes (176.24 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/bgm_sky_bridges.mp3` | BGM | 134 BPM 16-bar Sky Bridges uplifting chiptune loop | 44100 Hz, MP3 mono (48 kbps) | 28.657s | 172,478 bytes (168.44 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/bgm_magma_foundry.mp3` | BGM | 122 BPM 16-bar Magma Foundry heavy bass loop | 44100 Hz, MP3 mono (48 kbps) | 31.475s | 189,249 bytes (184.81 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/bgm_cyber_lab.mp3` | BGM | 138 BPM 16-bar Cyber Lab synthwave arp loop | 44100 Hz, MP3 mono (48 kbps) | 27.826s | 167,463 bytes (163.54 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/ultimate_ready.mp3` | SFX | Rising harmonic chime when Ultimate hits 100% | 44100 Hz, MP3 mono (96 kbps) | 0.420s | 6,000 bytes (5.86 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/ultimate_cast.mp3` | SFX | Power surge and sub whoosh on Ultimate cast | 44100 Hz, MP3 mono (96 kbps) | 0.520s | 6,941 bytes (6.78 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/round_start.mp3` | SFX | Arcade gong and attack on FIGHT! banner | 44100 Hz, MP3 mono (96 kbps) | 0.480s | 6,627 bytes (6.47 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
+| `public/assets/audio/ko.mp3` | SFX | Heavy KO impact and descending synth slam | 44100 Hz, MP3 mono (96 kbps) | 0.750s | 9,762 bytes (9.53 KB) | Original / Owned — Procedurally synthesized for Ragdoll Rift |
 
 ## Totals & Generation
 
-- **Total Audio Bundle Size:** 379,342 bytes (370.45 KB / 0.362 MB), within the `<= 2.00 MB` audio cap.
+- **Total Audio Bundle Size (40 MP3s):** 1,395,150 bytes (1,362.45 KB / 1.331 MB), within the `<= 2.00 MB` audio cap.
 - **Generator Script:** `scripts/generate-audio.mjs` (deterministic Node.js ESM synthesizer + `ffmpeg-static` MP3 encode; no runtime dependency).
 - **License Note:** Original / Owned — Procedurally synthesized for Ragdoll Rift; swappable 1:1 with Freesound CC0 / FMA CC0 assets in `public/assets/audio/`.
 

@@ -106,3 +106,18 @@ export function hitTestRect(rect: HitRect, x: number, y: number): boolean {
     y <= rect.y + rect.height
   );
 }
+
+/** Dark translucent HUD backdrop so text/icons stay readable over bright arenas. */
+export function drawHudBackdrop(
+  g: Graphics,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  accentColor: number,
+): void {
+  g.clear();
+  g.roundRect(x, y, width, height, 10)
+    .fill({ color: 0x070b12, alpha: 0.58 })
+    .stroke({ color: accentColor, width: 1.2, alpha: 0.36 });
+}

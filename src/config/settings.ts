@@ -294,9 +294,17 @@ export function normalizeSettings(value: unknown): GameSettings {
   };
 }
 
+/**
+ * Save-schema version for `GameSettings`. Only persisted payloads carrying
+ * exactly this version are trusted; anything older (or unversioned) is a
+ * legacy shape and is discarded in favour of `DEFAULT_SETTINGS`, so an old
+ * save can never mute the player or remap their keys.
+ */
+export const SETTINGS_SAVE_VERSION = 2;
+
 export function serializeSettings(settings: GameSettings): string {
   return JSON.stringify({
-    version: 2,
+    version: SETTINGS_SAVE_VERSION,
     sfxVolume: settings.sfxVolume,
     bgmVolume: settings.bgmVolume,
     muted: settings.muted,

@@ -231,7 +231,8 @@ export class HomeHubOverlay {
       'bot',
       () => this.callbacks.onVsAi?.(),
     );
-    ai.style.cssText += ';width:min(360px,78vw);justify-content:center';
+    ai.style.cssText +=
+      ';width:min(460px,86vw);justify-content:center;min-height:62px;font-size:19px';
     ai.setAttribute(
       'aria-label',
       `${STRINGS.HOME_HUB_VS_AI} - ${STRINGS.HOME_HUB_VS_AI_DESC}`,

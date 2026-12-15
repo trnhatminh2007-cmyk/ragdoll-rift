@@ -576,8 +576,19 @@ export class LoadoutScreen {
       slot.appendChild(createWeaponSpriteImg(picked, 28, false, 44, -8));
       const label = document.createElement('span');
       label.textContent = getWeaponDisplayName(picked);
-      label.style.cssText =
-        'font-size:10px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      label.style.cssText = [
+        'display:block',
+        'flex:1',
+        'min-width:0',
+        'font-size:10px',
+        'font-weight:800',
+        'line-height:1.05',
+        'min-height:2.2em',
+        'white-space:normal',
+        'overflow:visible',
+        'text-overflow:clip',
+        'word-break:break-word',
+      ].join(';');
       slot.appendChild(label);
       slots.appendChild(slot);
     }
@@ -675,17 +686,36 @@ export class LoadoutScreen {
         slot.appendChild(createWeaponSpriteImg(picked, 28, false, 44, -8));
         const label = document.createElement('span');
         label.textContent = getWeaponDisplayName(picked);
-        label.style.cssText =
-          'font-size:10px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        label.style.cssText = [
+          'display:block',
+          'flex:1',
+          'min-width:0',
+          'font-size:10px',
+          'font-weight:800',
+          'line-height:1.05',
+          'min-height:2.2em',
+          'white-space:normal',
+          'overflow:visible',
+          'text-overflow:clip',
+          'word-break:break-word',
+          'text-align:left',
+        ].join(';');
         slot.appendChild(label);
       }
       slots.appendChild(slot);
     }
     column.appendChild(slots);
 
+    // Responsive icon grid: 3 columns below 900px (12 weapons -> 4 rows so
+    // names keep breathing room), 4 columns on wider viewports. The safe SSR /
+    // non-DOM fallback is 4 so layout never depends on a browser window.
+    const viewportWidth =
+      typeof window !== 'undefined' && Number.isFinite(window.innerWidth)
+        ? window.innerWidth
+        : Number.POSITIVE_INFINITY;
+    const gridColumns = viewportWidth < 900 ? 3 : 4;
     const grid = document.createElement('div');
-    grid.style.cssText =
-      'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px';
+    grid.style.cssText = `display:grid;grid-template-columns:repeat(${gridColumns},minmax(0,1fr));gap:6px`;
     const cursor = this.loadout.getCursorIndex(player);
     for (let i = 0; i < WEAPON_SLOT_ORDER.length; i++) {
       grid.appendChild(
@@ -734,10 +764,13 @@ export class LoadoutScreen {
     const pickIndex = this.loadout.getPickIndex(player, id);
     const isUnlocking = this.unlockingWeaponId === id;
 
+    const displayName = getWeaponDisplayName(id);
     const card = document.createElement('div');
     card.className = 'loadout-tile';
     card.setAttribute('data-ui-control', 'true');
     card.setAttribute('data-weapon-tile', id);
+    card.title = displayName;
+    card.setAttribute('aria-label', displayName);
     applyNineSliceDomStyle(card, 'card_frame', 10);
     card.style.cssText += [
       pickIndex > 0
@@ -746,6 +779,10 @@ export class LoadoutScreen {
           ? `;box-shadow:inset 0 0 0 2px ${color}, 0 0 14px ${color}66`
           : '',
       unlocked ? '' : ';opacity:0.7',
+      // Two-line names plus the UNLOCK button need the extra row height the
+      // theme's 76px cap would clip; keep the tile tall enough (>= 70px) to
+      // stay touch friendly.
+      ';max-height:none',
     ].join('');
 
     // Top badge row: pick order (1/2/3) or LOCKED padlock icon
@@ -772,12 +809,26 @@ export class LoadoutScreen {
     // Center: Actual in-game weapon sprite PNG
     card.appendChild(createWeaponSpriteImg(id, 34, !unlocked, 64, -10));
 
-    // Bottom: Compact weapon name only (zero multi-line prose)
+    // Bottom: full weapon name, up to two lines (no ellipsis) with a reserved
+    // 2-line box so tiles never jump when a name wraps.
     const name = document.createElement('div');
-    name.textContent = getWeaponDisplayName(id);
-    name.style.cssText = `font-size:9px;font-weight:800;text-align:center;line-height:1.1;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:${
-      unlocked ? '#eceff1' : '#90a4ae'
-    }`;
+    name.textContent = displayName;
+    name.style.cssText = [
+      'display:block',
+      'width:100%',
+      'max-width:100%',
+      'padding-top:2px',
+      'font-size:9px',
+      'font-weight:800',
+      'text-align:center',
+      'line-height:1.05',
+      'min-height:2.2em',
+      'white-space:normal',
+      'overflow:visible',
+      'text-overflow:clip',
+      'word-break:break-word',
+      `color:${unlocked ? '#eceff1' : '#90a4ae'}`,
+    ].join(';');
     card.appendChild(name);
 
     if (!unlocked) {

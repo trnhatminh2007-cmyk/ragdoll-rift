@@ -55,13 +55,29 @@ export const STRINGS = {
   ONBOARDING_HINT_PVP:
     'Best of 3 - knock your rival out or into the hazards. Attack with F / Num1, Skill with G / Num2, Ultimate with H / Num3.',
 
+  // First-run tutorial (shown once, stored under ragdoll_rift_onboarding_v1).
+  ONBOARDING_TITLE: 'HOW TO FIGHT',
+  ONBOARDING_SUBTITLE: 'Best of 3. Knock the rival out of the arena.',
+  ONBOARDING_MOVE: 'MOVE + JUMP',
+  ONBOARDING_MOVE_DESC: 'A / D to move, W to jump. Bounce pads launch you.',
+  ONBOARDING_ATTACK: 'ATTACK',
+  ONBOARDING_ATTACK_DESC: 'F or Space swings your weapon. Every weapon has a range.',
+  ONBOARDING_SKILL: 'SKILL + ULTIMATE',
+  ONBOARDING_SKILL_DESC: 'G casts your skill, H fires your ultimate when the gauge is full.',
+  ONBOARDING_HAZARDS: 'HAZARDS + RING-OUT',
+  ONBOARDING_HAZARDS_DESC: 'Spikes, lava, saws and void fall knock you out. Stay center.',
+  ONBOARDING_GO: 'GOT IT',
+  ONBOARDING_SKIP: 'SKIP',
+
   // Live-Arena Home Hub
   HOME_HUB_LOGO: 'RAGDOLL RIFT',
   HOME_HUB_SUBTITLE: 'PHYSICS RAGDOLL FIGHTER  -  BEST OF 3',
   HOME_HUB_LOCAL: 'LOCAL 2P PVP',
   HOME_HUB_LOCAL_DESC: 'Two duelists, one keyboard, best of 3.',
-  HOME_HUB_VS_AI: 'PLAY VS AI',
-  HOME_HUB_VS_AI_DESC: 'Best of 3 against a Rift Bot with three difficulties.',
+  HOME_HUB_VS_AI: 'VS RIFT BOT',
+  HOME_HUB_VS_AI_DESC:
+    'Jump straight into a best-of-3 duel against a Rift Bot, no waiting.',
+  HOME_HUB_VS_BOT_BADGE: '1 CLICK - PLAY SOLO',
   HOME_HUB_TRAINING: 'TRAINING',
   HOME_HUB_TRAINING_DESC: 'Sandbag room: test combos and all 12 weapons.',
   HOME_HUB_ONLINE: 'ONLINE PVP',
@@ -115,6 +131,8 @@ export const STRINGS = {
   // Armory: six weapons, traits, skills and ad unlocks.
   ARMORY_TITLE: 'ARMORY',
   ARMORY_SUBTITLE: 'Twelve arms. Twelve signatures. Unlock the ad-locked eight.',
+  ARMORY_SUBTITLE_TEMPLATE:
+    'Twelve arms. Twelve signatures. Unlock the ad-locked {n}.',
   ARMORY_CLOSE: 'CLOSE [ESC]',
   ARMORY_FREE: 'FREE',
   ARMORY_LOCKED: 'LOCKED',
@@ -124,6 +142,7 @@ export const STRINGS = {
   ARMORY_UNLOCKING: 'UNLOCKING...',
   ARMORY_AD_GRANTED: 'WEAPON UNLOCKED',
   ARMORY_AD_UNAVAILABLE: 'Ad unavailable - unlocked for this build.',
+  ARMORY_AD_GAMING_ONLY: 'Rewarded ads are available on the web portal.',
   ARMORY_TRAIT_LABEL: 'TRAIT',
   ARMORY_SKILL_LABEL: 'SKILL',
   ARMORY_ULTIMATE_LABEL: 'ULT',

@@ -15,6 +15,10 @@ export const META_SAVE_KEY = 'ragdoll_rift_meta_v1';
 export const SETTINGS_SAVE_KEY = 'ragdoll_rift_settings_v1';
 /** Persisted rewarded-ad weapon unlocks (account-wide). */
 export const WEAPON_UNLOCK_SAVE_KEY = 'ragdoll_rift_weapons_v1';
+/** First-run tutorial acknowledgement (write '1' once dismissed). */
+export const ONBOARDING_SAVE_KEY = 'ragdoll_rift_onboarding_v1';
+/** First-match HUD control hint acknowledgement (write '1' after 5s fade). */
+export const CONTROL_HINT_SEEN_KEY = 'ragdoll_rift_hint_seen_v1';
 
 /** Minimal shape of `CrazyGames.SDK.data` (Week 9 cloud save). */
 export interface CrazyCloudDataStore {

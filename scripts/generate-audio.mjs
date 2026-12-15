@@ -447,6 +447,262 @@ function generateGameOverSfx() {
   return samples;
 }
 
+function generateUltimateReadySfx() {
+  const samples = new Float64Array(Math.round(0.42 * SAMPLE_RATE));
+  const notes = [72, 79, 84, 91];
+  for (let i = 0; i < notes.length; i += 1) {
+    addNote(samples, i * 0.06, 0.24, midiToHz(notes[i]), 0.26, {
+      attackMs: 4,
+      decay: 10,
+      harmonics: 0.35,
+      waveform: 'triangle',
+    });
+  }
+  applyEdgeFade(samples, msToSamples(2), msToSamples(24));
+  normalizePeak(samples, 0.82);
+  return samples;
+}
+
+function generateUltimateCastSfx() {
+  const durationSec = 0.52;
+  const len = Math.round(durationSec * SAMPLE_RATE);
+  const samples = new Float64Array(len);
+  const rng = createRng(1111);
+  let phase = 0;
+  let subPhase = 0;
+  let lp = 0;
+  for (let i = 0; i < len; i += 1) {
+    const t = i / SAMPLE_RATE;
+    const u = i / (len - 1);
+    const freq = 95 + 480 * Math.pow(u, 1.35);
+    phase += (2 * Math.PI * freq) / SAMPLE_RATE;
+    subPhase += (2 * Math.PI * 58 * (1 + u * 0.35)) / SAMPLE_RATE;
+    const env = Math.sin(Math.PI * Math.pow(u, 0.45)) * Math.exp(-t * 2.1);
+    const n = rng() * 2 - 1;
+    lp += (0.15 + 0.45 * u) * (n - lp);
+    samples[i] = softClip(
+      (Math.sin(phase) * 0.45 + Math.sin(subPhase) * 0.55 + lp * 0.55) * env,
+    );
+  }
+  addNote(samples, 0.14, 0.28, midiToHz(76), 0.22, { decay: 9, harmonics: 0.4 });
+  applyEdgeFade(samples, msToSamples(2), msToSamples(28));
+  normalizePeak(samples, 0.88);
+  return samples;
+}
+
+function generateRoundStartSfx() {
+  const samples = new Float64Array(Math.round(0.48 * SAMPLE_RATE));
+  addNote(samples, 0.0, 0.36, midiToHz(69), 0.32, {
+    attackMs: 3,
+    decay: 6.5,
+    harmonics: 0.4,
+    waveform: 'triangle',
+  });
+  addNote(samples, 0.05, 0.38, midiToHz(81), 0.3, {
+    attackMs: 3,
+    decay: 7.5,
+    harmonics: 0.35,
+  });
+  addNoiseSwell(samples, 0.0, 0.12, 0.14, 1212);
+  applyEdgeFade(samples, msToSamples(2), msToSamples(24));
+  normalizePeak(samples, 0.86);
+  return samples;
+}
+
+function generateKoSfx() {
+  const durationSec = 0.75;
+  const len = Math.round(durationSec * SAMPLE_RATE);
+  const samples = new Float64Array(len);
+  const rng = createRng(1313);
+  let phase = 0;
+  let lp = 0;
+  for (let i = 0; i < len; i += 1) {
+    const t = i / SAMPLE_RATE;
+    const u = i / (len - 1);
+    const freq = 155 * Math.pow(0.24, u);
+    phase += (2 * Math.PI * freq) / SAMPLE_RATE;
+    const env = Math.min(1, t * 80) * Math.exp(-t * 4.2);
+    const n = rng() * 2 - 1;
+    lp += 0.26 * (n - lp);
+    samples[i] = softClip(
+      (Math.sin(phase) * 0.75 + Math.sin(phase * 2) * 0.22 + lp * 0.85) * env,
+    );
+  }
+  addNote(samples, 0.02, 0.4, midiToHz(45), 0.38, {
+    attackMs: 2,
+    decay: 5.5,
+    waveform: 'triangle',
+  });
+  applyEdgeFade(samples, msToSamples(2), msToSamples(40));
+  normalizePeak(samples, 0.9);
+  return samples;
+}
+
+function generateThemedBgm(cfg) {
+  const {
+    seed,
+    bpm,
+    bars = 16,
+    barRoots,
+    chordThirds,
+    chordFifths,
+    melodyA,
+    melodyB,
+    melodyC,
+    leadBaseMidi = 69,
+    bassGain = 0.32,
+    arpGain = 0.14,
+    leadGain = 0.25,
+    drumGain = 0.3,
+    padGain = 0.05,
+    arpWave = 'pulse',
+  } = cfg;
+  const stepsPerBar = 16;
+  const stepSec = 60 / bpm / 4;
+  const totalSteps = bars * stepsPerBar;
+  const len = Math.round(totalSteps * stepSec * SAMPLE_RATE);
+  const samples = new Float64Array(len);
+  const rng = createRng(seed);
+
+  const stepStartSample = (step) => Math.round(step * stepSec * SAMPLE_RATE);
+
+  for (let step = 0; step < totalSteps; step += 1) {
+    const bar = Math.floor(step / stepsPerBar);
+    const stepInBar = step % stepsPerBar;
+    const rootMidi = barRoots[bar % barRoots.length];
+    const third = chordThirds[bar % chordThirds.length];
+    const fifth = chordFifths[bar % chordFifths.length];
+    const stepStart = stepStartSample(step);
+    const stepSamples = stepStartSample(step + 1) - stepStart;
+
+    if (stepInBar % 2 === 0 && bassGain > 0) {
+      const bassMidi = stepInBar % 4 === 2 ? rootMidi + 12 : rootMidi;
+      const bassFreq = midiToHz(bassMidi);
+      const bassLen = Math.floor(stepSamples * 1.7);
+      for (let k = 0; k < bassLen && stepStart + k < len; k += 1) {
+        const localT = k / SAMPLE_RATE;
+        const u = k / Math.max(1, bassLen - 1);
+        const env =
+          Math.min(1, k / msToSamples(2)) *
+          Math.exp(-localT * 7.2) *
+          (1 - Math.pow(u, 4));
+        const phase = 2 * Math.PI * bassFreq * localT;
+        const osc =
+          (2 / Math.PI) * Math.asin(Math.sin(phase)) * 0.7 +
+          Math.sin(phase * 0.5) * 0.3;
+        samples[stepStart + k] += osc * env * bassGain;
+      }
+    }
+
+    if (arpGain > 0) {
+      const arpOffsets = [0, third, fifth, 12];
+      const arpMidi = rootMidi + 12 + arpOffsets[stepInBar % 4];
+      const arpFreq = midiToHz(arpMidi);
+      const arpLen = Math.floor(stepSamples * 0.85);
+      for (let k = 0; k < arpLen && stepStart + k < len; k += 1) {
+        const localT = k / SAMPLE_RATE;
+        const u = k / Math.max(1, arpLen - 1);
+        const env =
+          Math.min(1, k / msToSamples(1.5)) *
+          Math.exp(-localT * 13) *
+          (1 - u);
+        const phase = 2 * Math.PI * arpFreq * localT;
+        let osc = Math.sin(phase);
+        if (arpWave === 'saw') {
+          const ph = (arpFreq * localT) % 1;
+          osc = (2 * ph - 1) * 0.5 + osc * 0.5;
+        } else if (arpWave === 'pulse') {
+          const p = (arpFreq * localT) % 1;
+          osc = osc * 0.55 + (p < 0.25 ? 0.65 : -0.65) * 0.22;
+        }
+        samples[stepStart + k] += osc * env * arpGain;
+      }
+    }
+
+    const motif = bar % 3 === 0 ? melodyA : bar % 3 === 1 ? melodyB : melodyC;
+    const offset = motif[stepInBar];
+    if (offset !== null && leadGain > 0) {
+      const leadMidi = leadBaseMidi + offset;
+      const leadFreq = midiToHz(leadMidi);
+      const leadLen = Math.floor(stepSamples * 1.6);
+      for (let k = 0; k < leadLen && stepStart + k < len; k += 1) {
+        const localT = k / SAMPLE_RATE;
+        const u = k / Math.max(1, leadLen - 1);
+        const env =
+          Math.min(1, k / msToSamples(2.5)) *
+          Math.exp(-localT * 5.8) *
+          (1 - Math.pow(u, 4));
+        const phase = 2 * Math.PI * leadFreq * localT;
+        const osc =
+          (2 / Math.PI) * Math.asin(Math.sin(phase)) * 0.62 +
+          Math.sin(phase) * 0.28 +
+          Math.sin(phase * 2) * 0.1;
+        samples[stepStart + k] += osc * env * leadGain;
+      }
+    }
+
+    if (
+      drumGain > 0 &&
+      (stepInBar === 0 || stepInBar === 8 || (bar % 2 === 1 && stepInBar === 10))
+    ) {
+      const kickLen = Math.floor(stepSamples * 1.1);
+      let kPhase = 0;
+      for (let k = 0; k < kickLen && stepStart + k < len; k += 1) {
+        const localT = k / SAMPLE_RATE;
+        const u = k / Math.max(1, kickLen - 1);
+        const f = 140 * Math.exp(-localT * 30) + 46;
+        kPhase += (2 * Math.PI * f) / SAMPLE_RATE;
+        const env =
+          Math.min(1, k / msToSamples(1)) *
+          Math.exp(-localT * 20) *
+          (1 - u);
+        samples[stepStart + k] += Math.sin(kPhase) * env * drumGain;
+      }
+    }
+
+    if (drumGain > 0 && (stepInBar === 4 || stepInBar === 12)) {
+      const snareLen = Math.floor(stepSamples * 0.8);
+      let lp = 0;
+      for (let k = 0; k < snareLen && stepStart + k < len; k += 1) {
+        const localT = k / SAMPLE_RATE;
+        const u = k / Math.max(1, snareLen - 1);
+        const n = rng() * 2 - 1;
+        lp += 0.55 * (n - lp);
+        const env =
+          Math.min(1, k / msToSamples(1)) *
+          Math.exp(-localT * 26) *
+          (1 - u);
+        samples[stepStart + k] += lp * env * drumGain * 0.55;
+      }
+    }
+
+    if (stepInBar === 0 && padGain > 0) {
+      const padLen = Math.floor(stepSamples * stepsPerBar * 0.96);
+      const padNotes = [rootMidi + 12, rootMidi + 12 + third, rootMidi + 12 + fifth];
+      for (const midi of padNotes) {
+        const freq = midiToHz(midi);
+        for (let k = 0; k < padLen && stepStart + k < len; k += 1) {
+          const localT = k / SAMPLE_RATE;
+          const u = k / Math.max(1, padLen - 1);
+          const env =
+            Math.min(1, k / msToSamples(110)) *
+            Math.exp(-localT * 0.6) *
+            (1 - Math.pow(u, 2));
+          const phase = 2 * Math.PI * freq * localT;
+          samples[stepStart + k] += Math.sin(phase) * env * padGain;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < len; i += 1) {
+    samples[i] = softClip(samples[i]);
+  }
+  applyEdgeFade(samples, msToSamples(4), msToSamples(4));
+  normalizePeak(samples, 0.7);
+  return samples;
+}
+
 /**
  * 24-bar / 45-second loop at 128 BPM. The 8-bar progression runs three times
  * with a different melody on each pass so a long run does not repeat a 15s
@@ -769,7 +1025,120 @@ const SPECS = [
   { filename: 'draft_pick.mp3', bitrate: '96k', generator: generateDraftPickSfx },
   { filename: 'victory.mp3', bitrate: '96k', generator: generateVictorySfx },
   { filename: 'game_over.mp3', bitrate: '96k', generator: generateGameOverSfx },
+  { filename: 'ultimate_ready.mp3', bitrate: '96k', generator: generateUltimateReadySfx },
+  { filename: 'ultimate_cast.mp3', bitrate: '96k', generator: generateUltimateCastSfx },
+  { filename: 'round_start.mp3', bitrate: '96k', generator: generateRoundStartSfx },
+  { filename: 'ko.mp3', bitrate: '96k', generator: generateKoSfx },
   { filename: 'bgm.mp3', bitrate: '48k', generator: generateBgmLoop },
+  {
+    filename: 'bgm_menu.mp3',
+    bitrate: '48k',
+    generator: () =>
+      generateThemedBgm({
+        seed: 2001,
+        bpm: 104,
+        bars: 16,
+        barRoots: [45, 45, 41, 41, 48, 48, 43, 43],
+        chordThirds: [3, 3, 4, 4, 4, 4, 4, 4],
+        chordFifths: [7, 7, 7, 7, 7, 7, 7, 7],
+        melodyA: [0, null, null, 3, 7, null, 5, null, 3, null, null, 0, -2, null, null, null],
+        melodyB: [7, null, 5, null, 3, null, 5, null, 12, null, 10, null, 7, null, null, null],
+        melodyC: [3, null, 7, null, 10, null, 7, null, 5, null, 3, null, 0, null, null, null],
+        leadBaseMidi: 69,
+        bassGain: 0.24,
+        arpGain: 0.1,
+        leadGain: 0.2,
+        drumGain: 0.16,
+        padGain: 0.075,
+        arpWave: 'sine',
+      }),
+  },
+  {
+    filename: 'bgm_rift_colosseum.mp3',
+    bitrate: '48k',
+    generator: () =>
+      generateThemedBgm({
+        seed: 2002,
+        bpm: 128,
+        bars: 16,
+        barRoots: [45, 41, 48, 43, 45, 41, 50, 43],
+        chordThirds: [3, 4, 4, 4, 3, 4, 3, 4],
+        chordFifths: [7, 7, 7, 7, 7, 7, 7, 7],
+        melodyA: [0, null, 3, 5, 7, null, 5, 3, 0, null, -2, 0, 3, null, 5, null],
+        melodyB: [7, null, 10, 12, 10, null, 7, 5, 3, null, 5, 3, 0, null, -2, null],
+        melodyC: [12, null, 10, 7, 5, null, 7, 10, 12, null, 15, 12, 10, null, 7, null],
+        leadBaseMidi: 69,
+      }),
+  },
+  {
+    filename: 'bgm_sky_bridges.mp3',
+    bitrate: '48k',
+    generator: () =>
+      generateThemedBgm({
+        seed: 2003,
+        bpm: 134,
+        bars: 16,
+        barRoots: [48, 43, 45, 41, 48, 43, 50, 43],
+        chordThirds: [4, 4, 3, 4, 4, 4, 3, 4],
+        chordFifths: [7, 7, 7, 7, 7, 7, 7, 7],
+        melodyA: [0, null, 4, 7, 12, null, 9, 7, 4, null, 7, 5, 4, null, 2, null],
+        melodyB: [12, null, 11, 9, 7, null, 4, 5, 7, null, 9, 12, 14, null, 12, null],
+        melodyC: [7, 9, 12, null, 16, null, 14, 12, 9, null, 7, 5, 4, null, 0, null],
+        leadBaseMidi: 72,
+        bassGain: 0.28,
+        arpGain: 0.16,
+        leadGain: 0.24,
+        drumGain: 0.25,
+        padGain: 0.06,
+        arpWave: 'sine',
+      }),
+  },
+  {
+    filename: 'bgm_magma_foundry.mp3',
+    bitrate: '48k',
+    generator: () =>
+      generateThemedBgm({
+        seed: 2004,
+        bpm: 122,
+        bars: 16,
+        barRoots: [40, 40, 41, 43, 40, 40, 47, 41],
+        chordThirds: [3, 3, 4, 4, 3, 3, 3, 4],
+        chordFifths: [7, 7, 7, 7, 7, 7, 7, 7],
+        melodyA: [0, null, 1, null, 5, null, 3, 1, 0, null, -2, null, 1, null, 0, null],
+        melodyB: [7, null, 8, null, 7, 5, 3, null, 1, null, 3, 5, 3, null, 0, null],
+        melodyC: [0, 0, 7, null, 8, 7, 5, null, 3, 1, 0, null, -5, null, -2, null],
+        leadBaseMidi: 64,
+        bassGain: 0.38,
+        arpGain: 0.12,
+        leadGain: 0.26,
+        drumGain: 0.36,
+        padGain: 0.04,
+        arpWave: 'saw',
+      }),
+  },
+  {
+    filename: 'bgm_cyber_lab.mp3',
+    bitrate: '48k',
+    generator: () =>
+      generateThemedBgm({
+        seed: 2005,
+        bpm: 138,
+        bars: 16,
+        barRoots: [42, 42, 47, 44, 42, 49, 47, 45],
+        chordThirds: [3, 3, 4, 4, 3, 3, 4, 4],
+        chordFifths: [7, 7, 7, 7, 7, 7, 7, 7],
+        melodyA: [0, 7, null, 10, 12, null, 10, 7, 3, null, 7, 10, 12, null, 15, null],
+        melodyB: [12, null, 14, 15, 14, null, 12, 10, 7, null, 10, 7, 3, null, 0, null],
+        melodyC: [15, null, 12, 10, 7, 10, 12, null, 14, null, 15, 17, 15, null, 12, null],
+        leadBaseMidi: 66,
+        bassGain: 0.34,
+        arpGain: 0.19,
+        leadGain: 0.24,
+        drumGain: 0.32,
+        padGain: 0.045,
+        arpWave: 'saw',
+      }),
+  },
 ];
 
 const LEGACY_WAVS = [

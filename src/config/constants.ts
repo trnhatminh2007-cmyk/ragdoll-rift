@@ -263,7 +263,14 @@ export function resolveFighterColors(
   return side === 2 ? set.p2 : set.p1;
 }
 
-export const BARREL_TRIGGER_IMPACT_SPEED = 2.0;
+/**
+ * A body must be moving at least this fast to pop a barrel by touch. Walking
+ * (self-propelled) never reaches it: only knockback, a fall or a weapon swing
+ * (which is always a trigger) does.
+ */
+export const BARREL_TRIGGER_IMPACT_SPEED = 6.5;
+/** Weapon contacts always detonate a barrel, no matter how slow the follow-through. */
+export const BARREL_WEAPON_TRIGGER_SPEED = 999;
 
 export const PLAYER_MAX_HP = 100;
 export const PLAYER_INVULN_DURATION_SEC = 0.45;

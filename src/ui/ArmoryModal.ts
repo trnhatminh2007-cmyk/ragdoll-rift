@@ -136,7 +136,7 @@ export class ArmoryModal {
     overlay.appendChild(title);
 
     const subtitle = document.createElement('div');
-    subtitle.textContent = STRINGS.ARMORY_SUBTITLE;
+    subtitle.textContent = this.buildSubtitleText();
     subtitle.style.cssText = 'font-size:12px;opacity:0.75;text-align:center';
     overlay.appendChild(subtitle);
 
@@ -156,6 +156,24 @@ export class ArmoryModal {
     applyNineSliceDomStyle(close, 'btn_secondary', 10);
     close.addEventListener('click', () => this.callbacks.onClose());
     overlay.appendChild(close);
+  }
+
+  /**
+   * P2.1: the subtitle must state the real ad-locked count. The templated copy
+   * lives in strings.ts (`ARMORY_SUBTITLE_TEMPLATE`, `{n}` placeholder); until
+   * that key ships we fall back to the static `ARMORY_SUBTITLE`, so this file
+   * still compiles and reads sensibly either way.
+   */
+  private buildSubtitleText(): string {
+    const lockedCount = WEAPON_SLOT_ORDER.filter(
+      (id) => !this.unlocks.isUnlocked(id),
+    ).length;
+    const template = (STRINGS as unknown as Record<string, string | undefined>)
+      .ARMORY_SUBTITLE_TEMPLATE;
+    if (typeof template === 'string' && template.length > 0) {
+      return template.replace('{n}', String(lockedCount));
+    }
+    return STRINGS.ARMORY_SUBTITLE;
   }
 
   private buildCard(id: WeaponId): HTMLDivElement {

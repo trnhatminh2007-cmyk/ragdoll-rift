@@ -734,8 +734,10 @@ export class VfxRenderer extends VfxSpawnBase {
       } else if (ev.kind === 'skill_blast') {
         this.skillVfx.handleEvent(ev);
       } else if (ev.kind === 'ultimate') {
+        this.host.playSfx('ultimate_cast', 250, 0.95);
         this.skillVfx.handleEvent(ev);
       } else if (ev.kind === 'ko') {
+        this.host.playSfx('ko', 300, 1.0);
         this.spawnVfxAnim('explosion_sheet', ev.worldX, ev.worldY, 220, 0, 0xffd54f);
         this.spawnShockwaveRing(
           ev.worldX,
@@ -794,6 +796,7 @@ export class VfxRenderer extends VfxSpawnBase {
           dv.amount,
           dv.isCrit,
           dv.isPlayerTarget,
+          dv.targetFighterId,
         );
       }
     }
@@ -1170,36 +1173,6 @@ export class VfxRenderer extends VfxSpawnBase {
 
       const t = 1 - d.lifeSec / d.maxLifeSec;
       d.sprite.alpha = t < 0.65 ? 1 : (1 - t) / 0.35;
-      i += 1;
-    }
-  }
-
-  updateDamagePopups(dtSec: number): void {
-    if (this.damagePopupPool === null || this.activeDamagePopups.length === 0) {
-      return;
-    }
-
-    let i = 0;
-    while (i < this.activeDamagePopups.length) {
-      const popup = this.activeDamagePopups[i];
-      popup.lifeSec -= dtSec;
-      if (popup.lifeSec <= 0 || this.isOffScreen(popup.text.x, popup.text.y)) {
-        this.activeDamagePopups.splice(i, 1);
-        this.damagePopupPool.release(popup);
-        continue;
-      }
-
-      popup.text.x += popup.vx * dtSec;
-      popup.text.y += popup.vy * dtSec;
-      popup.vy *= Math.exp(-3.2 * dtSec);
-
-      const t = 1 - popup.lifeSec / popup.maxLifeSec;
-      const scaleT = t < 0.2 ? t / 0.2 : 1;
-      const currentScale =
-        (popup.popScale + (1 - popup.popScale) * scaleT) *
-        this.host.scaleRatio;
-      popup.text.scale.set(currentScale);
-      popup.text.alpha = t < 0.55 ? 1 : (1 - t) / 0.45;
       i += 1;
     }
   }

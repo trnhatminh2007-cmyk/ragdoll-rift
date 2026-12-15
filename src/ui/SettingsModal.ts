@@ -19,6 +19,13 @@ import { applyNineSliceDomStyle } from './uiAssetStyles';
 const FONT_STACK =
   'system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif';
 
+/**
+ * Anything focusable inside the panel. Kept as a selector (not a cached list) so
+ * the trap always sees the controls of the latest render.
+ */
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
+
 export interface SettingsModalCallbacks {
   onSettingsChanged(settings: GameSettings): void;
   onClose(): void;
@@ -60,6 +67,10 @@ export class SettingsModal {
   private settings: GameSettings = { ...DEFAULT_SETTINGS };
   private pendingAction: KeyAction | null = null;
   private message = '';
+  /** `document.body.style.overflow` captured before the panel locked scrolling. */
+  private previousBodyOverflow: string | null = null;
+  /** Set by show() so the next render parks focus on the first button. */
+  private focusFirstOnRender = false;
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (this.overlay === null || e.repeat) {
@@ -98,6 +109,10 @@ export class SettingsModal {
       this.render();
       return;
     }
+    if (e.code === 'Tab') {
+      this.trapTab(e);
+      return;
+    }
     if (e.code === 'Escape') {
       e.preventDefault();
       this.hide();
@@ -122,6 +137,9 @@ export class SettingsModal {
       this.overlay = document.createElement('div');
       this.overlay.id = 'settings-modal';
       this.overlay.setAttribute('data-ui-control', 'true');
+      this.overlay.setAttribute('role', 'dialog');
+      this.overlay.setAttribute('aria-modal', 'true');
+      this.overlay.setAttribute('aria-label', STRINGS.SETTINGS_TITLE);
       this.overlay.style.cssText = [
         'position:absolute',
         'inset:0',
@@ -131,20 +149,24 @@ export class SettingsModal {
         'gap:10px',
         'padding:20px',
         'box-sizing:border-box',
-        'background:rgba(10,14,21,0.96)',
+        // Near-opaque panel so the home hub title cannot bleed through, and a
+        // z-index above the home hub (30) / armory (33).
+        'background:rgba(6,9,14,0.98)',
         'font-family:' + FONT_STACK,
         'color:#eceff1',
-        'z-index:31',
+        'z-index:60',
         'overflow:auto',
       ].join(';');
       this.container.appendChild(this.overlay);
       this.container.style.position = 'relative';
+      this.lockBackgroundScroll();
       if (typeof window !== 'undefined') {
         window.addEventListener('keydown', this.onKeyDown, { passive: false });
       }
     }
     this.pendingAction = null;
     this.message = '';
+    this.focusFirstOnRender = true;
     this.render();
   }
 
@@ -155,10 +177,80 @@ export class SettingsModal {
     this.overlay.remove();
     this.overlay = null;
     this.pendingAction = null;
+    this.focusFirstOnRender = false;
+    this.restoreBackgroundScroll();
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.onKeyDown);
     }
     this.callbacks.onClose();
+  }
+
+  /** P1.6: the panel owns the viewport, so the page behind cannot scroll. */
+  private lockBackgroundScroll(): void {
+    if (typeof document === 'undefined' || !document.body) {
+      return;
+    }
+    if (this.previousBodyOverflow === null) {
+      this.previousBodyOverflow = document.body.style.overflow;
+    }
+    document.body.style.overflow = 'hidden';
+  }
+
+  private restoreBackgroundScroll(): void {
+    if (
+      this.previousBodyOverflow === null ||
+      typeof document === 'undefined' ||
+      !document.body
+    ) {
+      this.previousBodyOverflow = null;
+      return;
+    }
+    document.body.style.overflow = this.previousBodyOverflow;
+    this.previousBodyOverflow = null;
+  }
+
+  private focusableElements(): HTMLElement[] {
+    const overlay = this.overlay;
+    if (overlay === null || typeof overlay.querySelectorAll !== 'function') {
+      return [];
+    }
+    return Array.from(overlay.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  }
+
+  private focusButtons(): HTMLButtonElement[] {
+    const overlay = this.overlay;
+    if (overlay === null || typeof overlay.querySelectorAll !== 'function') {
+      return [];
+    }
+    return Array.from(overlay.querySelectorAll<HTMLButtonElement>('button')).filter(
+      (button) => !button.disabled,
+    );
+  }
+
+  /** P1.6: Tab / Shift+Tab cycle inside the panel instead of escaping it. */
+  private trapTab(e: KeyboardEvent): void {
+    const focusable = this.focusableElements();
+    if (focusable.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active =
+      typeof document !== 'undefined' ? document.activeElement : null;
+    const inside =
+      active !== null && this.overlay !== null && this.overlay.contains(active);
+    if (e.shiftKey) {
+      if (!inside || active === first) {
+        e.preventDefault();
+        last.focus();
+      }
+      return;
+    }
+    if (!inside || active === last) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 
   private emitChange(): void {
@@ -173,6 +265,10 @@ export class SettingsModal {
     if (overlay === null) {
       return;
     }
+    // replaceChildren() blurs the active control, so remember which button had
+    // focus and restore it once the new DOM exists (keeps keyboard flow after
+    // mute / rebind / preset clicks).
+    const focusedButton = this.focusedButtonIndex();
     overlay.replaceChildren();
 
     const title = document.createElement('div');
@@ -319,6 +415,34 @@ export class SettingsModal {
     applyNineSliceDomStyle(close, 'btn_secondary', 10);
     close.addEventListener('click', () => this.hide());
     overlay.appendChild(close);
+
+    this.restoreFocus(focusedButton);
+  }
+
+  private focusedButtonIndex(): number {
+    if (typeof document === 'undefined' || document.activeElement === null) {
+      return -1;
+    }
+    return this.focusButtons().indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
+  }
+
+  /** P1.6: first button gets focus on open; later renders keep the old target. */
+  private restoreFocus(previousIndex: number): void {
+    const buttons = this.focusButtons();
+    if (buttons.length === 0) {
+      return;
+    }
+    if (this.focusFirstOnRender) {
+      this.focusFirstOnRender = false;
+      buttons[0].focus();
+      return;
+    }
+    if (previousIndex < 0) {
+      return;
+    }
+    buttons[Math.min(previousIndex, buttons.length - 1)].focus();
   }
 
   private buildHeader(text: string, color: string): HTMLDivElement {

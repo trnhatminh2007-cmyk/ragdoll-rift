@@ -437,7 +437,16 @@ describe('Architecture & Decoupling Guardrails (PvP-only)', () => {
       'draft_pick.mp3',
       'victory.mp3',
       'game_over.mp3',
+      'ultimate_ready.mp3',
+      'ultimate_cast.mp3',
+      'round_start.mp3',
+      'ko.mp3',
       'bgm.mp3',
+      'bgm_menu.mp3',
+      'bgm_rift_colosseum.mp3',
+      'bgm_sky_bridges.mp3',
+      'bgm_magma_foundry.mp3',
+      'bgm_cyber_lab.mp3',
     ] as const;
 
     const fs = getBuiltinModule<NodeFsBuiltin>('node:fs');
