@@ -1,5 +1,9 @@
 import { ARENA_HEIGHT_M, ARENA_WIDTH_M, PIXELS_PER_METER } from '../config/constants';
-import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../config/settings';
+import {
+  DEFAULT_KEY_BINDINGS,
+  KEY_ACTIONS,
+  type KeyBindings,
+} from '../config/settings';
 
 export interface InputState {
   moveX: number;
@@ -8,10 +12,19 @@ export interface InputState {
   aimAngleRad: number;
   aimActive: boolean;
   swingTriggered: boolean;
+  skillTriggered: boolean;
+  ultimateTriggered: boolean;
+  /** Double-tap dash request (consumed once per step). */
+  dashTriggered: boolean;
+  dashDir: -1 | 0 | 1;
   isTouchActive: boolean;
   pointerWorldX: number;
   pointerWorldY: number;
-  weaponSlotPressed: number; // 0 = none, 1..6 = weapon slot
+  /** 0 = none, 1..6 = sandbox direct weapon slot. */
+  weaponSlotPressed: number;
+  /** -1 = previous weapon, 0 = none, 1 = next weapon. */
+  weaponCycle: -1 | 0 | 1;
+  /** Both duelists auto-aim at each other; mouse aim is sandbox-only. */
   autoAim: boolean;
 }
 
@@ -23,421 +36,75 @@ export function createEmptyInputState(): InputState {
     aimAngleRad: 0,
     aimActive: false,
     swingTriggered: false,
+    skillTriggered: false,
+    ultimateTriggered: false,
+    dashTriggered: false,
+    dashDir: 0,
     isTouchActive: false,
     pointerWorldX: ARENA_WIDTH_M * 0.5,
     pointerWorldY: ARENA_HEIGHT_M * 0.5,
     weaponSlotPressed: 0,
+    weaponCycle: 0,
     autoAim: false,
   };
 }
 
-const JOYSTICK_RADIUS_PX = 60;
-const JOYSTICK_DEADZONE_PX = 8;
-const JOYSTICK_JUMP_SWIPE_PX = -34;
-const AIM_DRAG_MIN_SQ_PX = 16;
+const UI_CONTROL_SELECTOR = '[data-ui-control="true"]';
 
+/**
+ * One keyboard, two symmetrical control schemes.
+ *
+ *   P1: A/D move, W jump, F or Space attack, Q/E weapon wheel
+ *   P2: Arrow keys move/jump, Numpad 1/2/3 attack/skill/ultimate,
+ *       Numpad 4/6 weapon wheel (laptop preset: Enter, /, RShift, ,/.)
+ *
+ * Both fighters auto-aim. Arrow keys fall back to P1 in the sandbox so the
+ * physics harness stays playable with one hand.
+ *
+ * Everything is matched on `KeyboardEvent.code`, so NumLock off still reports
+ * `Numpad1` / `NumpadEnter` and the engine behaves identically.
+ */
 export class InputManager {
   private offsetX = 0;
   private offsetY = 0;
   private scalePxPerMeter = PIXELS_PER_METER;
+  private arenaHeightM = ARENA_HEIGHT_M;
 
-  private keyA = false;
-  private keyD = false;
-  private keyLeft = false;
-  private keyRight = false;
-  private keyW = false;
-  private keyUp = false;
-  private keySpace = false;
+  private readonly downCodes = new Set<string>();
 
   private jumpQueued = false;
   private swingQueued = false;
-  private touchButtonSwingQueued = false;
+  private skillQueued = false;
+  private ultimateQueued = false;
   private resetQueued = false;
-  private shopQueued = false;
   private settingsQueued = false;
   private weaponSlotQueued = 0;
+  private weaponCycleQueued: -1 | 0 | 1 = 0;
+  private dashQueued: -1 | 0 | 1 = 0;
+  private lastP1TapMs = 0;
+  private lastP1TapDir = 0;
 
-  /** Week 8 accessibility: desktop key remapping (defaults keep WASD). */
-  private keyBindings: KeyBindings = DEFAULT_KEY_BINDINGS;
-
-  // Week 6: local P2 keyboard (Arrow keys + Enter). Arrows fall back to P1
-  // movement in solo mode so existing accessibility bindings keep working.
-  private twoPlayerEnabled = false;
-  private keyP2Left = false;
-  private keyP2Right = false;
-  private keyP2Up = false;
   private p2JumpQueued = false;
   private p2SwingQueued = false;
-  private enterDown = false;
+  private p2SkillQueued = false;
+  private p2UltimateQueued = false;
+  private p2WeaponCycleQueued: -1 | 0 | 1 = 0;
+  private p2DashQueued: -1 | 0 | 1 = 0;
+  private lastP2TapMs = 0;
+  private lastP2TapDir = 0;
 
-  // PvP is meant to be keyboard-only, so both duelists auto-aim by default.
-  // Tab optionally hands the mouse to P1 if they prefer manual aim. 0 means
-  // nobody has the mouse and P1 auto-aims too.
-  private mouseOwner: 0 | 1 = 1;
-  private autoAimBoth = false;
+  private keyBindings: KeyBindings = DEFAULT_KEY_BINDINGS;
+  private twoPlayerEnabled = false;
+  private manualMouseAimEnabled = false;
 
-  private uiHitTest: ((clientX: number, clientY: number) => boolean) | null = null;
+  private uiHitTest: ((clientX: number, clientY: number) => boolean) | null =
+    null;
   private readonly ignoredPointerIds = new Set<number>();
 
-  private isTouchActive = false;
-  private mouseAimActive = false;
   private pointerWorldX = ARENA_WIDTH_M * 0.5;
   private pointerWorldY = ARENA_HEIGHT_M * 0.5;
 
-  private leftPointerId: number | null = null;
-  private leftOriginX = 0;
-  private leftOriginY = 0;
-  private leftCurrentX = 0;
-  private leftCurrentY = 0;
-  private leftJumpTriggered = false;
-  private touchMoveX = 0;
-
-  private rightPointerId: number | null = null;
-  private rightOriginX = 0;
-  private rightOriginY = 0;
-  private touchAimActive = false;
-  private touchAimAngleRad = 0;
-
   private attached = false;
-
-  private readonly onKeyDown = (e: KeyboardEvent): void => {
-    const bindings = this.keyBindings;
-    if (e.code === bindings.moveLeft) {
-      e.preventDefault();
-      this.keyA = true;
-      this.isTouchActive = false;
-      return;
-    }
-    if (e.code === bindings.moveRight) {
-      e.preventDefault();
-      this.keyD = true;
-      this.isTouchActive = false;
-      return;
-    }
-    if (e.code === bindings.jump) {
-      e.preventDefault();
-      if (!this.keyW && !e.repeat) {
-        this.jumpQueued = true;
-      }
-      this.keyW = true;
-      this.isTouchActive = false;
-      return;
-    }
-    if (e.code === bindings.reset) {
-      e.preventDefault();
-      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        this.resetQueued = true;
-      }
-      this.isTouchActive = false;
-      return;
-    }
-
-    switch (e.code) {
-      case 'Space':
-        e.preventDefault();
-        if (!this.keySpace && !e.repeat) {
-          this.jumpQueued = true;
-        }
-        this.keySpace = true;
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        if (this.twoPlayerEnabled) {
-          if (!this.keyP2Up && !e.repeat) {
-            this.p2JumpQueued = true;
-          }
-          this.keyP2Up = true;
-        } else {
-          if (!this.keyUp && !e.repeat) {
-            this.jumpQueued = true;
-          }
-          this.keyUp = true;
-        }
-        break;
-      case 'ArrowDown':
-        // Reserved for P2 in two-player mode; auto-aim needs no aim-down key.
-        e.preventDefault();
-        break;
-      case 'ArrowLeft':
-        e.preventDefault();
-        if (this.twoPlayerEnabled) {
-          this.keyP2Left = true;
-        } else {
-          this.keyLeft = true;
-        }
-        break;
-      case 'ArrowRight':
-        e.preventDefault();
-        if (this.twoPlayerEnabled) {
-          this.keyP2Right = true;
-        } else {
-          this.keyRight = true;
-        }
-        break;
-      case 'Enter':
-        if (this.twoPlayerEnabled) {
-          e.preventDefault();
-          if (!this.enterDown && !e.repeat) {
-            this.p2SwingQueued = true;
-          }
-          this.enterDown = true;
-        }
-        break;
-      case 'Tab':
-        if (this.twoPlayerEnabled) {
-          e.preventDefault();
-          if (!e.repeat) {
-            // 0 (both auto-aim) <-> 1 (P1 manual mouse aim).
-            this.mouseOwner = this.mouseOwner === 1 ? 0 : 1;
-          }
-        }
-        break;
-      case 'KeyB':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.shopQueued = true;
-        }
-        break;
-      case 'KeyO':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.settingsQueued = true;
-        }
-        break;
-      case 'Digit1':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.weaponSlotQueued = 1;
-        }
-        break;
-      case 'Digit2':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.weaponSlotQueued = 2;
-        }
-        break;
-      case 'Digit3':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.weaponSlotQueued = 3;
-        }
-        break;
-      case 'Digit4':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.weaponSlotQueued = 4;
-        }
-        break;
-      case 'Digit5':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.weaponSlotQueued = 5;
-        }
-        break;
-      case 'Digit6':
-        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          this.weaponSlotQueued = 6;
-        }
-        break;
-      default:
-        break;
-    }
-    this.isTouchActive = false;
-  };
-
-  private readonly onKeyUp = (e: KeyboardEvent): void => {
-    const bindings = this.keyBindings;
-    if (e.code === bindings.moveLeft) {
-      e.preventDefault();
-      this.keyA = false;
-      return;
-    }
-    if (e.code === bindings.moveRight) {
-      e.preventDefault();
-      this.keyD = false;
-      return;
-    }
-    if (e.code === bindings.jump) {
-      e.preventDefault();
-      this.keyW = false;
-      return;
-    }
-
-    switch (e.code) {
-      case 'Space':
-        e.preventDefault();
-        this.keySpace = false;
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        if (this.twoPlayerEnabled) {
-          this.keyP2Up = false;
-        } else {
-          this.keyUp = false;
-        }
-        break;
-      case 'ArrowDown':
-        e.preventDefault();
-        break;
-      case 'ArrowLeft':
-        e.preventDefault();
-        if (this.twoPlayerEnabled) {
-          this.keyP2Left = false;
-        } else {
-          this.keyLeft = false;
-        }
-        break;
-      case 'ArrowRight':
-        e.preventDefault();
-        if (this.twoPlayerEnabled) {
-          this.keyP2Right = false;
-        } else {
-          this.keyRight = false;
-        }
-        break;
-      case 'Enter':
-        this.enterDown = false;
-        break;
-      default:
-        break;
-    }
-  };
-
-  private isUiControlEvent(e: PointerEvent): boolean {
-    const target = (e.target ?? null) as
-      | { closest?: (selector: string) => unknown }
-      | null;
-    if (target != null && typeof target.closest === 'function') {
-      if (target.closest('[data-ui-control="true"]') != null) {
-        return true;
-      }
-    }
-    return this.uiHitTest?.(e.clientX, e.clientY) === true;
-  }
-
-  private readonly onPointerDown = (e: PointerEvent): void => {
-    if (this.isUiControlEvent(e)) {
-      this.ignoredPointerIds.add(e.pointerId);
-      return;
-    }
-
-    if (e.pointerType === 'touch') {
-      this.isTouchActive = true;
-      const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
-      if (e.clientX < vw * 0.45) {
-        if (this.leftPointerId === null) {
-          this.leftPointerId = e.pointerId;
-          this.leftOriginX = e.clientX;
-          this.leftOriginY = e.clientY;
-          this.leftCurrentX = e.clientX;
-          this.leftCurrentY = e.clientY;
-          this.leftJumpTriggered = false;
-          this.touchMoveX = 0;
-        }
-      } else if (this.rightPointerId === null) {
-        this.rightPointerId = e.pointerId;
-        this.rightOriginX = e.clientX;
-        this.rightOriginY = e.clientY;
-        this.touchAimActive = true;
-      }
-      return;
-    }
-
-    this.isTouchActive = false;
-    this.updatePointerWorld(e.clientX, e.clientY);
-    if (e.button === 0) {
-      this.mouseAimActive = true;
-      this.swingQueued = true;
-    }
-  };
-
-  private readonly onPointerMove = (e: PointerEvent): void => {
-    if (this.ignoredPointerIds.has(e.pointerId)) {
-      return;
-    }
-
-    if (e.pointerType === 'touch') {
-      this.isTouchActive = true;
-      if (e.pointerId === this.leftPointerId) {
-        this.leftCurrentX = e.clientX;
-        this.leftCurrentY = e.clientY;
-        const dx = e.clientX - this.leftOriginX;
-        const dy = e.clientY - this.leftOriginY;
-        if (Math.abs(dx) < JOYSTICK_DEADZONE_PX) {
-          this.touchMoveX = 0;
-        } else {
-          const normalized = dx / JOYSTICK_RADIUS_PX;
-          this.touchMoveX = normalized < -1 ? -1 : normalized > 1 ? 1 : normalized;
-        }
-        if (dy <= JOYSTICK_JUMP_SWIPE_PX && !this.leftJumpTriggered) {
-          this.jumpQueued = true;
-          this.leftJumpTriggered = true;
-        }
-      } else if (e.pointerId === this.rightPointerId) {
-        const dx = e.clientX - this.rightOriginX;
-        const dy = e.clientY - this.rightOriginY;
-        if (dx * dx + dy * dy >= AIM_DRAG_MIN_SQ_PX) {
-          this.touchAimAngleRad = Math.atan2(-dy, dx);
-        }
-      }
-      return;
-    }
-
-    this.isTouchActive = false;
-    this.updatePointerWorld(e.clientX, e.clientY);
-  };
-
-  private readonly onPointerUp = (e: PointerEvent): void => {
-    if (this.ignoredPointerIds.has(e.pointerId)) {
-      this.ignoredPointerIds.delete(e.pointerId);
-      return;
-    }
-
-    if (e.pointerType === 'touch') {
-      if (e.pointerId === this.leftPointerId) {
-        this.leftPointerId = null;
-        this.touchMoveX = 0;
-        this.leftJumpTriggered = false;
-      } else if (e.pointerId === this.rightPointerId) {
-        const dx = e.clientX - this.rightOriginX;
-        const dy = e.clientY - this.rightOriginY;
-        if (dx * dx + dy * dy >= AIM_DRAG_MIN_SQ_PX) {
-          this.touchAimAngleRad = Math.atan2(-dy, dx);
-        }
-        this.swingQueued = true;
-        this.touchAimActive = false;
-        this.rightPointerId = null;
-      }
-      return;
-    }
-
-    if (e.type === 'pointercancel' || e.button === 0) {
-      this.mouseAimActive = false;
-    }
-  };
-
-  private readonly onWindowBlur = (): void => {
-    this.keyA = false;
-    this.keyD = false;
-    this.keyLeft = false;
-    this.keyRight = false;
-    this.keyW = false;
-    this.keyUp = false;
-    this.keySpace = false;
-    this.keyP2Left = false;
-    this.keyP2Right = false;
-    this.keyP2Up = false;
-    this.enterDown = false;
-    this.jumpQueued = false;
-    this.swingQueued = false;
-    this.touchButtonSwingQueued = false;
-    this.p2JumpQueued = false;
-    this.p2SwingQueued = false;
-    this.mouseAimActive = false;
-    this.leftPointerId = null;
-    this.rightPointerId = null;
-    this.touchMoveX = 0;
-    this.touchAimActive = false;
-    this.leftJumpTriggered = false;
-    this.resetQueued = false;
-    this.shopQueued = false;
-    this.settingsQueued = false;
-    this.weaponSlotQueued = 0;
-    this.ignoredPointerIds.clear();
-  };
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -452,143 +119,307 @@ export class InputManager {
     }
   }
 
-  setViewportTransform(offsetX: number, offsetY: number, scalePxPerMeter: number): void {
-    this.offsetX = offsetX;
-    this.offsetY = offsetY;
-    this.scalePxPerMeter = scalePxPerMeter > 0 ? scalePxPerMeter : PIXELS_PER_METER;
+  private queueWeaponCycle(dir: -1 | 1, player: 1 | 2): void {
+    if (player === 2) {
+      this.p2WeaponCycleQueued = dir;
+    } else {
+      this.weaponCycleQueued = dir;
+    }
   }
 
-  /** Week 8: apply desktop key remapping without re-attaching listeners. */
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const bindings = this.keyBindings;
+    const code = e.code;
+    // NumpadEnter doubles as P2's attack when the default Numpad1 layout is
+    // active and nothing else has claimed the key, so either Enter works.
+    const p2ConfirmAlias = this.isP2NumpadEnterAlias(code);
+
+    if (
+      code === bindings.p1MoveLeft ||
+      code === bindings.p1MoveRight ||
+      code === bindings.p1Jump ||
+      code === bindings.p1Attack ||
+      code === bindings.p1Skill ||
+      code === bindings.p1Ultimate ||
+      code === bindings.p1WeaponPrev ||
+      code === bindings.p1WeaponNext ||
+      code === bindings.p2MoveLeft ||
+      code === bindings.p2MoveRight ||
+      code === bindings.p2Jump ||
+      code === bindings.p2Attack ||
+      code === bindings.p2Skill ||
+      code === bindings.p2Ultimate ||
+      code === bindings.p2WeaponPrev ||
+      code === bindings.p2WeaponNext ||
+      code === 'Space' ||
+      p2ConfirmAlias
+    ) {
+      // Also covers Numpad1-9 / NumpadEnter while NumLock is off, where the
+      // browser would otherwise scroll the page on a keypress.
+      e.preventDefault();
+    }
+
+    if (!e.repeat) {
+      const tapNow =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (code === bindings.p1MoveLeft || code === bindings.p1MoveRight) {
+        const dir: -1 | 1 =
+          code === bindings.p1MoveRight ? 1 : -1;
+        if (tapNow - this.lastP1TapMs <= 220 && this.lastP1TapDir === dir) {
+          this.dashQueued = dir;
+          this.lastP1TapMs = 0;
+        } else {
+          this.lastP1TapDir = dir;
+          this.lastP1TapMs = tapNow;
+        }
+      } else if (
+        this.twoPlayerEnabled &&
+        (code === bindings.p2MoveLeft || code === bindings.p2MoveRight)
+      ) {
+        const dir: -1 | 1 =
+          code === bindings.p2MoveRight ? 1 : -1;
+        if (tapNow - this.lastP2TapMs <= 220 && this.lastP2TapDir === dir) {
+          this.p2DashQueued = dir;
+          this.lastP2TapMs = 0;
+        } else {
+          this.lastP2TapDir = dir;
+          this.lastP2TapMs = tapNow;
+        }
+      } else if (code === bindings.p1Jump) {
+        this.jumpQueued = true;
+      } else if (code === bindings.p1Attack || code === 'Space') {
+        this.swingQueued = true;
+      } else if (code === bindings.p1Skill) {
+        this.skillQueued = true;
+      } else if (code === bindings.p1Ultimate) {
+        this.ultimateQueued = true;
+      } else if (code === bindings.p1WeaponPrev) {
+        this.queueWeaponCycle(-1, 1);
+      } else if (code === bindings.p1WeaponNext) {
+        this.queueWeaponCycle(1, 1);
+      } else if (
+        code === bindings.p1MoveLeft ||
+        code === bindings.p1MoveRight
+      ) {
+        // Movement keys are sampled via downCodes; do not fall through to solo ArrowUp jump.
+      } else if (this.twoPlayerEnabled && code === bindings.p2Jump) {
+        this.p2JumpQueued = true;
+      } else if (this.twoPlayerEnabled && code === bindings.p2Attack) {
+        this.p2SwingQueued = true;
+      } else if (this.twoPlayerEnabled && code === bindings.p2Skill) {
+        this.p2SkillQueued = true;
+      } else if (this.twoPlayerEnabled && code === bindings.p2Ultimate) {
+        this.p2UltimateQueued = true;
+      } else if (this.twoPlayerEnabled && code === bindings.p2WeaponPrev) {
+        this.queueWeaponCycle(-1, 2);
+      } else if (this.twoPlayerEnabled && code === bindings.p2WeaponNext) {
+        this.queueWeaponCycle(1, 2);
+      } else if (p2ConfirmAlias) {
+        // NumpadEnter is not bound to anything: treat it as P2 attack.
+        this.p2SwingQueued = true;
+      } else if (!this.twoPlayerEnabled && code === 'ArrowUp') {
+        this.jumpQueued = true;
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (code === 'KeyR') {
+          this.resetQueued = true;
+        } else if (code === 'KeyO') {
+          this.settingsQueued = true;
+        } else if (/^Digit[1-6]$/.test(code)) {
+          this.weaponSlotQueued = Number(code.slice(5));
+        }
+      }
+    }
+
+    this.downCodes.add(code);
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.downCodes.delete(e.code);
+  };
+
+  private isUiControlEvent(e: PointerEvent): boolean {
+    const target = (e.target ?? null) as
+      | { closest?: (selector: string) => unknown }
+      | null;
+    if (target != null && typeof target.closest === 'function') {
+      if (target.closest(UI_CONTROL_SELECTOR) != null) {
+        return true;
+      }
+    }
+    return this.uiHitTest?.(e.clientX, e.clientY) === true;
+  }
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      return;
+    }
+    if (this.isUiControlEvent(e)) {
+      this.ignoredPointerIds.add(e.pointerId);
+      return;
+    }
+    this.updatePointerWorld(e.clientX, e.clientY);
+    if (e.button === 0) {
+      // Local 2P is keyboard-only; Sandbox & Online allow left-click attack + mouse aim.
+      if (!this.twoPlayerEnabled || this.manualMouseAimEnabled) {
+        this.swingQueued = true;
+      }
+    }
+  };
+
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      return;
+    }
+    if (this.ignoredPointerIds.has(e.pointerId)) {
+      return;
+    }
+    this.updatePointerWorld(e.clientX, e.clientY);
+  };
+
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (this.ignoredPointerIds.has(e.pointerId)) {
+      this.ignoredPointerIds.delete(e.pointerId);
+      return;
+    }
+  };
+
+  private readonly onWindowBlur = (): void => {
+    this.downCodes.clear();
+    this.jumpQueued = false;
+    this.swingQueued = false;
+    this.p2JumpQueued = false;
+    this.p2SwingQueued = false;
+    this.skillQueued = false;
+    this.ultimateQueued = false;
+    this.p2SkillQueued = false;
+    this.p2UltimateQueued = false;
+    this.weaponSlotQueued = 0;
+    this.weaponCycleQueued = 0;
+    this.p2WeaponCycleQueued = 0;
+    this.resetQueued = false;
+    this.settingsQueued = false;
+    this.ignoredPointerIds.clear();
+  };
+
+  setViewportTransform(
+    offsetX: number,
+    offsetY: number,
+    scalePxPerMeter: number,
+    arenaHeightM = ARENA_HEIGHT_M,
+  ): void {
+    this.offsetX = offsetX;
+    this.offsetY = offsetY;
+    this.scalePxPerMeter =
+      scalePxPerMeter > 0 ? scalePxPerMeter : PIXELS_PER_METER;
+    this.arenaHeightM = arenaHeightM > 0 ? arenaHeightM : ARENA_HEIGHT_M;
+  }
+
+  /** Apply desktop key remapping without re-attaching listeners. */
   setKeyBindings(bindings: KeyBindings): void {
     this.keyBindings = { ...bindings };
-    this.keyA = false;
-    this.keyD = false;
-    this.keyW = false;
+    this.downCodes.clear();
+  }
+
+  getKeyBindings(): KeyBindings {
+    return { ...this.keyBindings };
   }
 
   setUiHitTest(fn: ((clientX: number, clientY: number) => boolean) | null): void {
     this.uiHitTest = fn;
   }
 
-  /**
-   * Week 7 hotfix: fixed on-screen buttons for touch devices. Jump is a plain
-   * queued press. Swing auto-aims at the nearest enemy for the frame it fires,
-   * so mobile players do not have to drag-aim before every attack.
-   */
-  queueTouchJump(): void {
-    this.jumpQueued = true;
-  }
-
-  queueTouchSwing(): void {
-    this.swingQueued = true;
-    this.touchButtonSwingQueued = true;
-  }
-
-  /**
-   * Week 6: route Arrow keys to P2 while 2-player mode is active. In solo
-   * mode the arrows keep driving P1 (existing keyboard accessibility).
-   * `autoAimBoth` is used by PvP so neither duelist needs the mouse.
-   */
-  setTwoPlayerEnabled(enabled: boolean, autoAimBoth = false): void {
-    if (this.twoPlayerEnabled === enabled && this.autoAimBoth === autoAimBoth) {
+  /** Route Arrow keys to P2 while local 2P is active; sandbox keeps them on P1. */
+  setTwoPlayerEnabled(enabled: boolean): void {
+    if (this.twoPlayerEnabled === enabled) {
       return;
     }
     this.twoPlayerEnabled = enabled;
-    this.autoAimBoth = autoAimBoth;
-    this.mouseOwner = autoAimBoth ? 0 : 1;
-    this.keyLeft = false;
-    this.keyRight = false;
-    this.keyUp = false;
-    this.keyP2Left = false;
-    this.keyP2Right = false;
-    this.keyP2Up = false;
+    this.downCodes.clear();
     this.jumpQueued = false;
     this.p2JumpQueued = false;
     this.p2SwingQueued = false;
-    this.enterDown = false;
+    this.skillQueued = false;
+    this.ultimateQueued = false;
+    this.p2SkillQueued = false;
+    this.p2UltimateQueued = false;
+    this.p2WeaponCycleQueued = 0;
   }
 
-  pollSecondPlayerInput(out: InputState): void {
-    const moveLeft = this.keyP2Left ? -1 : 0;
-    const moveRight = this.keyP2Right ? 1 : 0;
-    out.moveX = moveLeft + moveRight;
-
-    out.jumpPressed = this.p2JumpQueued;
-    this.p2JumpQueued = false;
-
-    out.resetPressed = false;
-
-    out.swingTriggered = this.p2SwingQueued;
-    this.p2SwingQueued = false;
-
-    // P2 is always keyboard + auto-aim; only P1 can borrow the mouse.
-    out.isTouchActive = false;
-    out.aimActive = false;
-    out.aimAngleRad = 0;
-    out.autoAim = true;
-    out.pointerWorldX = this.pointerWorldX;
-    out.pointerWorldY = this.pointerWorldY;
-    out.weaponSlotPressed = 0;
+  /** Enables manual mouse pointer aiming for online matches (Host, Guest, Bot). */
+  setManualMouseAimEnabled(enabled: boolean): void {
+    this.manualMouseAimEnabled = enabled;
   }
 
-  queueWeaponSlot(slot: number): void {
-    this.weaponSlotQueued = slot;
+  private isDown(...codes: string[]): boolean {
+    for (let i = 0; i < codes.length; i++) {
+      if (this.downCodes.has(codes[i])) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  queueReset(): void {
-    this.resetQueued = true;
+  /** True when `code` is already claimed by any gameplay action. */
+  private isBoundCode(code: string): boolean {
+    if (code === 'Space') {
+      return true;
+    }
+    const bindings = this.keyBindings;
+    for (let i = 0; i < KEY_ACTIONS.length; i++) {
+      if (bindings[KEY_ACTIONS[i]] === code) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  /** Week 8: `B` opens the meta shop from the game-over overlay. */
-  consumeShopPressed(): boolean {
-    const pressed = this.shopQueued;
-    this.shopQueued = false;
-    return pressed;
+  /**
+   * `NumpadEnter` acts as a P2 attack alias only for the default Numpad
+   * layout, in local 2P, and only while no action has claimed the key (so a
+   * custom bind never double-fires).
+   */
+  private isP2NumpadEnterAlias(code: string): boolean {
+    return (
+      code === 'NumpadEnter' &&
+      this.twoPlayerEnabled &&
+      this.keyBindings.p2Attack === DEFAULT_KEY_BINDINGS.p2Attack &&
+      !this.isBoundCode('NumpadEnter')
+    );
   }
 
-  /** Week 8: `O` opens the accessibility settings panel. */
-  consumeSettingsPressed(): boolean {
-    const pressed = this.settingsQueued;
-    this.settingsQueued = false;
-    return pressed;
-  }
-
-  private updatePointerWorld(clientX: number, clientY: number): void {
-    this.pointerWorldX = (clientX - this.offsetX) / this.scalePxPerMeter;
-    this.pointerWorldY = ARENA_HEIGHT_M - (clientY - this.offsetY) / this.scalePxPerMeter;
-  }
-
-  get touchJoystickActive(): boolean {
-    return this.leftPointerId !== null;
-  }
-
-  get touchJoystickOriginX(): number {
-    return this.leftOriginX;
-  }
-
-  get touchJoystickOriginY(): number {
-    return this.leftOriginY;
-  }
-
-  get touchJoystickCurrentX(): number {
-    return this.leftCurrentX;
-  }
-
-  get touchJoystickCurrentY(): number {
-    return this.leftCurrentY;
-  }
-
-  consumeResetPressed(): boolean {
-    const pressed = this.resetQueued;
-    this.resetQueued = false;
-    return pressed;
+  private readMoveAxis(leftCode: string, rightCode: string): number {
+    const left = this.isDown(leftCode) ? -1 : 0;
+    const right = this.isDown(rightCode) ? 1 : 0;
+    return left + right;
   }
 
   pollInput(out: InputState): void {
-    const moveLeft = this.keyA || this.keyLeft ? -1 : 0;
-    const moveRight = this.keyD || this.keyRight ? 1 : 0;
-    const combinedMove = moveLeft + moveRight + (this.isTouchActive ? this.touchMoveX : 0);
-    out.moveX = combinedMove < -1 ? -1 : combinedMove > 1 ? 1 : combinedMove;
+    const b = this.keyBindings;
+    let arrowMove = 0;
+    if (!this.twoPlayerEnabled) {
+      const arrowLeftBoundToP1 =
+        b.p1MoveLeft === 'ArrowLeft' ||
+        b.p1MoveRight === 'ArrowLeft' ||
+        b.p1Jump === 'ArrowLeft' ||
+        b.p1Attack === 'ArrowLeft' ||
+        b.p1Skill === 'ArrowLeft' ||
+        b.p1Ultimate === 'ArrowLeft' ||
+        b.p1WeaponPrev === 'ArrowLeft' ||
+        b.p1WeaponNext === 'ArrowLeft';
+      const arrowRightBoundToP1 =
+        b.p1MoveLeft === 'ArrowRight' ||
+        b.p1MoveRight === 'ArrowRight' ||
+        b.p1Jump === 'ArrowRight' ||
+        b.p1Attack === 'ArrowRight' ||
+        b.p1Skill === 'ArrowRight' ||
+        b.p1Ultimate === 'ArrowRight' ||
+        b.p1WeaponPrev === 'ArrowRight' ||
+        b.p1WeaponNext === 'ArrowRight';
+      const left = !arrowLeftBoundToP1 && this.isDown('ArrowLeft') ? -1 : 0;
+      const right = !arrowRightBoundToP1 && this.isDown('ArrowRight') ? 1 : 0;
+      arrowMove = left + right;
+    }
+    out.moveX = this.readMoveAxis(b.p1MoveLeft, b.p1MoveRight) + arrowMove;
 
     out.jumpPressed = this.jumpQueued;
     this.jumpQueued = false;
@@ -599,21 +430,104 @@ export class InputManager {
     out.swingTriggered = this.swingQueued;
     this.swingQueued = false;
 
-    out.isTouchActive = this.isTouchActive;
-    const p1OwnsMouse = this.mouseOwner === 1 || !this.twoPlayerEnabled;
-    out.aimActive = p1OwnsMouse
-      ? this.isTouchActive
-        ? this.touchAimActive
-        : this.mouseAimActive
-      : false;
-    out.aimAngleRad = this.touchAimAngleRad;
+    out.skillTriggered = this.skillQueued;
+    this.skillQueued = false;
+
+    out.ultimateTriggered = this.ultimateQueued;
+    this.ultimateQueued = false;
+
+    out.dashTriggered = this.dashQueued !== 0;
+    out.dashDir = this.dashQueued;
+    this.dashQueued = 0;
+
+    out.isTouchActive = false;
+    out.aimActive = false;
+    out.aimAngleRad = 0;
     out.pointerWorldX = this.pointerWorldX;
     out.pointerWorldY = this.pointerWorldY;
 
     out.weaponSlotPressed = this.weaponSlotQueued;
     this.weaponSlotQueued = 0;
-    out.autoAim = !p1OwnsMouse || this.touchButtonSwingQueued;
-    this.touchButtonSwingQueued = false;
+    out.weaponCycle = this.weaponCycleQueued;
+    this.weaponCycleQueued = 0;
+    out.autoAim = !this.manualMouseAimEnabled;
+  }
+
+  pollSecondPlayerInput(out: InputState): void {
+    const b = this.keyBindings;
+    out.moveX = this.readMoveAxis(b.p2MoveLeft, b.p2MoveRight);
+
+    out.jumpPressed = this.p2JumpQueued;
+    this.p2JumpQueued = false;
+
+    out.resetPressed = false;
+
+    out.swingTriggered = this.p2SwingQueued;
+    this.p2SwingQueued = false;
+
+    out.skillTriggered = this.p2SkillQueued;
+    this.p2SkillQueued = false;
+
+    out.ultimateTriggered = this.p2UltimateQueued;
+    this.p2UltimateQueued = false;
+
+    out.dashTriggered = this.p2DashQueued !== 0;
+    out.dashDir = this.p2DashQueued;
+    this.p2DashQueued = 0;
+
+    out.isTouchActive = false;
+    out.aimActive = false;
+    out.aimAngleRad = 0;
+    out.pointerWorldX = this.pointerWorldX;
+    out.pointerWorldY = this.pointerWorldY;
+    out.weaponSlotPressed = 0;
+    out.weaponCycle = this.p2WeaponCycleQueued;
+    this.p2WeaponCycleQueued = 0;
+    out.autoAim = true;
+  }
+
+  queueWeaponSlot(slot: number): void {
+    this.weaponSlotQueued = slot;
+  }
+
+  queueReset(): void {
+    this.resetQueued = true;
+  }
+
+  queueTouchJump(): void {
+    this.jumpQueued = true;
+  }
+
+  queueTouchSwing(): void {
+    this.swingQueued = true;
+  }
+
+  queueTouchSkill(): void {
+    this.skillQueued = true;
+  }
+
+  queueTouchUltimate(): void {
+    this.ultimateQueued = true;
+  }
+
+  /** `O` opens the accessibility settings panel. */
+  consumeSettingsPressed(): boolean {
+    const pressed = this.settingsQueued;
+    this.settingsQueued = false;
+    return pressed;
+  }
+
+  consumeResetPressed(): boolean {
+    const pressed = this.resetQueued;
+    this.resetQueued = false;
+    return pressed;
+  }
+
+  private updatePointerWorld(clientX: number, clientY: number): void {
+    this.pointerWorldX =
+      (clientX - this.offsetX) / this.scalePxPerMeter;
+    this.pointerWorldY =
+      this.arenaHeightM - (clientY - this.offsetY) / this.scalePxPerMeter;
   }
 
   destroy(): void {

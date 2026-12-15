@@ -1,6 +1,6 @@
 import {
-  BOSS_KILL_SLOW_MO_DURATION_SEC,
-  BOSS_KILL_SLOW_MO_SCALE,
+  KO_SLOW_MO_DURATION_SEC,
+  KO_SLOW_MO_SCALE,
   FIXED_DT,
   FIXED_DT_SEC,
   MAX_FRAME_DELTA_MS,
@@ -28,8 +28,8 @@ export class FixedTimestep {
   }
 
   triggerSlowMo(
-    durationSec: number = BOSS_KILL_SLOW_MO_DURATION_SEC,
-    scale: number = BOSS_KILL_SLOW_MO_SCALE,
+    durationSec: number = KO_SLOW_MO_DURATION_SEC,
+    scale: number = KO_SLOW_MO_SCALE,
   ): void {
     if (
       !Number.isFinite(durationSec) ||

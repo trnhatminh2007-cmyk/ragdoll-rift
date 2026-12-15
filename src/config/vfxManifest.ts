@@ -7,7 +7,31 @@ export type VfxSheetId =
   | 'lightning_sheet'
   | 'fireball_sheet'
   | 'smoke_poof_sheet'
-  | 'heal_pickup_sheet';
+  | 'heal_pickup_sheet'
+  | 'seismic_crack_sheet'
+  | 'plasma_wave_sheet'
+  | 'meteor_impact_sheet'
+  | 'nuke_mushroom_sheet'
+  | 'void_slash_sheet'
+  | 'chakram_spin_sheet'
+  | 'frost_nova_sheet'
+  | 'gravity_well_sheet'
+  | 'parry_dash_sheet'
+  | 'blade_storm_sheet'
+  | 'piercing_lunge_sheet'
+  | 'rift_impaler_sheet'
+  | 'mega_bonk_sheet'
+  | 'chefs_wrath_sheet'
+  | 'hyper_beam_burst_sheet'
+  | 'cluster_burst_sheet'
+  | 'death_spiral_sheet'
+  | 'rocket_uppercut_sheet'
+  | 'giga_piledriver_sheet'
+  | 'thunder_cage_sheet'
+  | 'blade_vortex_sheet'
+  | 'blizzard_nova_sheet'
+  | 'orbital_strike_sheet'
+  | 'arc_tether_sheet';
 
 export interface VfxSheetMeta {
   readonly path: string;
@@ -20,7 +44,7 @@ export interface VfxSheetMeta {
 
 export const VFX_SHEET_MANIFEST: Readonly<Record<VfxSheetId, VfxSheetMeta>> = {
   explosion_sheet: {
-    path: './assets/vfx/explosion_sheet.png',
+    path: './assets/vfx_shared/explosion_sheet.png',
     frameCount: 6,
     cellWidth: 171,
     cellHeight: 192,
@@ -28,7 +52,7 @@ export const VFX_SHEET_MANIFEST: Readonly<Record<VfxSheetId, VfxSheetMeta>> = {
     loop: false,
   },
   hit_spark_sheet: {
-    path: './assets/vfx/hit_spark_sheet.png',
+    path: './assets/vfx_shared/hit_spark_sheet.png',
     frameCount: 5,
     cellWidth: 192,
     cellHeight: 188,
@@ -36,7 +60,7 @@ export const VFX_SHEET_MANIFEST: Readonly<Record<VfxSheetId, VfxSheetMeta>> = {
     loop: false,
   },
   slash_arc_sheet: {
-    path: './assets/vfx/slash_arc_sheet.png',
+    path: './assets/vfx_shared/slash_arc_sheet.png',
     frameCount: 4,
     cellWidth: 145,
     cellHeight: 192,
@@ -44,7 +68,7 @@ export const VFX_SHEET_MANIFEST: Readonly<Record<VfxSheetId, VfxSheetMeta>> = {
     loop: false,
   },
   lightning_sheet: {
-    path: './assets/vfx/lightning_sheet.png',
+    path: './assets/vfx_shared/lightning_sheet.png',
     frameCount: 4,
     cellWidth: 192,
     cellHeight: 128,
@@ -52,7 +76,7 @@ export const VFX_SHEET_MANIFEST: Readonly<Record<VfxSheetId, VfxSheetMeta>> = {
     loop: false,
   },
   fireball_sheet: {
-    path: './assets/vfx/fireball_sheet.png',
+    path: './assets/vfx_shared/fireball_sheet.png',
     frameCount: 4,
     cellWidth: 192,
     cellHeight: 119,
@@ -60,7 +84,7 @@ export const VFX_SHEET_MANIFEST: Readonly<Record<VfxSheetId, VfxSheetMeta>> = {
     loop: true,
   },
   smoke_poof_sheet: {
-    path: './assets/vfx/smoke_poof_sheet.png',
+    path: './assets/vfx_shared/smoke_poof_sheet.png',
     frameCount: 5,
     cellWidth: 180,
     cellHeight: 192,
@@ -68,11 +92,203 @@ export const VFX_SHEET_MANIFEST: Readonly<Record<VfxSheetId, VfxSheetMeta>> = {
     loop: false,
   },
   heal_pickup_sheet: {
-    path: './assets/vfx/heal_pickup_sheet.png',
+    path: './assets/vfx_shared/heal_pickup_sheet.png',
     frameCount: 4,
     cellWidth: 156,
     cellHeight: 192,
     fps: 12,
+    loop: false,
+  },
+  seismic_crack_sheet: {
+    path: './assets/weapons/war_hammer/vfx_seismic_crack.png',
+    frameCount: 4,
+    cellWidth: 192,
+    cellHeight: 128,
+    fps: 18,
+    loop: false,
+  },
+  plasma_wave_sheet: {
+    path: './assets/weapons/laser_sword/vfx_plasma_wave.png',
+    frameCount: 4,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 20,
+    loop: true,
+  },
+  meteor_impact_sheet: {
+    path: './assets/weapons/war_hammer/vfx_meteor_impact.png',
+    frameCount: 5,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 18,
+    loop: false,
+  },
+  nuke_mushroom_sheet: {
+    path: './assets/weapons/grenade_launcher/vfx_nuke_mushroom.png',
+    frameCount: 5,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 16,
+    loop: false,
+  },
+  void_slash_sheet: {
+    path: './assets/weapons/shadow_scythe/vfx_void_slash.png',
+    frameCount: 4,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 18,
+    loop: false,
+  },
+  chakram_spin_sheet: {
+    path: './assets/weapons/storm_chakram/vfx_chakram_spin.png',
+    frameCount: 4,
+    cellWidth: 128,
+    cellHeight: 128,
+    fps: 20,
+    loop: true,
+  },
+  frost_nova_sheet: {
+    path: './assets/weapons/frost_scepter/vfx_frost_nova.png',
+    frameCount: 4,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 16,
+    loop: false,
+  },
+  gravity_well_sheet: {
+    path: './assets/weapons/gravity_railgun/vfx_gravity_well.png',
+    frameCount: 4,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 14,
+    loop: true,
+  },
+  parry_dash_sheet: {
+    path: './assets/weapons/knight_sword/vfx_parry_dash.png',
+    frameCount: 8,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 24,
+    loop: false,
+  },
+  blade_storm_sheet: {
+    path: './assets/weapons/knight_sword/vfx_blade_storm.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 256,
+    fps: 24,
+    loop: false,
+  },
+  piercing_lunge_sheet: {
+    path: './assets/weapons/long_spear/vfx_piercing_lunge.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 160,
+    fps: 24,
+    loop: false,
+  },
+  rift_impaler_sheet: {
+    path: './assets/weapons/long_spear/vfx_rift_impaler.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 192,
+    fps: 24,
+    loop: false,
+  },
+  mega_bonk_sheet: {
+    path: './assets/weapons/frying_pan/vfx_mega_bonk.png',
+    frameCount: 8,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 24,
+    loop: false,
+  },
+  chefs_wrath_sheet: {
+    path: './assets/weapons/frying_pan/vfx_chefs_wrath.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 256,
+    fps: 24,
+    loop: false,
+  },
+  hyper_beam_burst_sheet: {
+    path: './assets/weapons/laser_sword/vfx_hyper_beam_burst.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 192,
+    fps: 24,
+    loop: false,
+  },
+  cluster_burst_sheet: {
+    path: './assets/weapons/grenade_launcher/vfx_cluster_burst.png',
+    frameCount: 8,
+    cellWidth: 192,
+    cellHeight: 192,
+    fps: 24,
+    loop: false,
+  },
+  death_spiral_sheet: {
+    path: './assets/weapons/shadow_scythe/vfx_death_spiral.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 256,
+    fps: 24,
+    loop: false,
+  },
+  rocket_uppercut_sheet: {
+    path: './assets/weapons/rocket_gauntlet/vfx_rocket_uppercut.png',
+    frameCount: 8,
+    cellWidth: 192,
+    cellHeight: 256,
+    fps: 24,
+    loop: false,
+  },
+  giga_piledriver_sheet: {
+    path: './assets/weapons/rocket_gauntlet/vfx_giga_piledriver.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 192,
+    fps: 24,
+    loop: false,
+  },
+  thunder_cage_sheet: {
+    path: './assets/weapons/tesla_staff/vfx_thunder_cage.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 256,
+    fps: 24,
+    loop: false,
+  },
+  blade_vortex_sheet: {
+    path: './assets/weapons/storm_chakram/vfx_blade_vortex.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 256,
+    fps: 24,
+    loop: false,
+  },
+  blizzard_nova_sheet: {
+    path: './assets/weapons/frost_scepter/vfx_blizzard_nova.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 256,
+    fps: 24,
+    loop: false,
+  },
+  orbital_strike_sheet: {
+    path: './assets/weapons/gravity_railgun/vfx_orbital_strike.png',
+    frameCount: 8,
+    cellWidth: 192,
+    cellHeight: 288,
+    fps: 24,
+    loop: false,
+  },
+  arc_tether_sheet: {
+    path: './assets/weapons/tesla_staff/vfx_arc_tether.png',
+    frameCount: 8,
+    cellWidth: 256,
+    cellHeight: 256,
+    fps: 24,
     loop: false,
   },
 } as const;

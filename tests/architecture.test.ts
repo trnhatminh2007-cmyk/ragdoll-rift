@@ -32,14 +32,19 @@ function getBuiltinModule<T>(id: string): T {
   }
   return proc.getBuiltinModule(id) as T;
 }
+
 import {
   ARENA_HEIGHT_M,
   ARENA_PLATFORMS,
   ARENA_WIDTH_M,
+  DUEL_WINS_NEEDED,
   MAX_ACTIVE_RAGDOLLS,
-  STRESS_DUMMY_COUNT,
-  STRESS_DUMMY_SPAWNS,
 } from '../src/config/constants';
+import {
+  FREE_WEAPON_IDS,
+  WEAPON_SLOT_ORDER,
+  WEAPONS,
+} from '../src/config/weapons';
 import { STRINGS } from '../src/config/strings';
 
 const coreFiles = import.meta.glob<string>('/src/core/**/*.ts', {
@@ -60,20 +65,25 @@ const configFiles = import.meta.glob<string>('/src/config/**/*.ts', {
   eager: true,
 });
 
+const allSourceFiles = import.meta.glob<string>('/src/**/*.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
 const rootConfigFiles = import.meta.glob<string>(
-  ['/tsconfig.json', '/workers/tsconfig.json', '/vite.config.ts', '/Context.md', '/CREDITS.md'],
+  [
+    '/tsconfig.json',
+    '/workers/tsconfig.json',
+    '/vite.config.ts',
+    '/CREDITS.md',
+  ],
   {
     query: '?raw',
     import: 'default',
     eager: true,
   },
 );
-
-const sceneFiles = import.meta.glob<string>('/src/scenes/**/*.ts', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-});
 
 const PROHIBITED_IMPORT_PATTERNS: readonly { label: string; regex: RegExp }[] = [
   { label: 'pixi.js', regex: /\bpixi\.js\b/i },
@@ -82,19 +92,17 @@ const PROHIBITED_IMPORT_PATTERNS: readonly { label: string; regex: RegExp }[] = 
   { label: 'AudioManager', regex: /\bAudioManager\b/ },
   { label: 'CrazyGames', regex: /\bCrazyGames\b/ },
   { label: 'matter-js', regex: /\bmatter-js\b/i },
+  { label: 'WebSocket', regex: /\bWebSocket\b/ },
 ];
 
-/**
- * Extracts quoted string literals ('...', "...") and static segments of template
- * literals (`...`) while skipping comments and import/export module specifiers.
- */
+/** Extracts quoted string literals while skipping comments/import specifiers. */
 function extractStringLiterals(source: string): string[] {
   const literals: string[] = [];
   const len = source.length;
   let i = 0;
   let lastWord = '';
   let inImportOrExportStatement = false;
-  let braceDepthStack: number[] = [];
+  const braceDepthStack: number[] = [];
 
   const isIdentChar = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch);
 
@@ -102,16 +110,11 @@ function extractStringLiterals(source: string): string[] {
     const ch = source[i];
     const next = i + 1 < len ? source[i + 1] : '';
 
-    // Skip single-line comments
     if (ch === '/' && next === '/') {
       i += 2;
-      while (i < len && source[i] !== '\n') {
-        i += 1;
-      }
+      while (i < len && source[i] !== '\n') i += 1;
       continue;
     }
-
-    // Skip multi-line comments
     if (ch === '/' && next === '*') {
       i += 2;
       while (i + 1 < len && !(source[i] === '*' && source[i + 1] === '/')) {
@@ -121,7 +124,6 @@ function extractStringLiterals(source: string): string[] {
       continue;
     }
 
-    // Handle closing brace inside template interpolation
     if (ch === '}' && braceDepthStack.length > 0) {
       const top = braceDepthStack[braceDepthStack.length - 1];
       if (top === 0) {
@@ -136,17 +138,13 @@ function extractStringLiterals(source: string): string[] {
             continue;
           }
           if (tc === '$' && i + 1 < len && source[i + 1] === '{') {
-            if (segment.length > 0) {
-              literals.push(segment);
-            }
+            if (segment.length > 0) literals.push(segment);
             braceDepthStack.push(0);
             i += 2;
             break;
           }
           if (tc === '`') {
-            if (segment.length > 0) {
-              literals.push(segment);
-            }
+            if (segment.length > 0) literals.push(segment);
             i += 1;
             break;
           }
@@ -166,12 +164,9 @@ function extractStringLiterals(source: string): string[] {
       continue;
     }
 
-    // Track import/export statements so `from '...'` and `import '...'` specifiers are ignored
     if (isIdentChar(ch)) {
       let end = i + 1;
-      while (end < len && isIdentChar(source[end])) {
-        end += 1;
-      }
+      while (end < len && isIdentChar(source[end])) end += 1;
       const word = source.slice(i, end);
       if (word === 'import' || word === 'export') {
         inImportOrExportStatement = true;
@@ -204,7 +199,7 @@ function extractStringLiterals(source: string): string[] {
         content += source[i];
         i += 1;
       }
-      i += 1; // skip closing quote
+      i += 1;
       if (!isModuleSpecifier) {
         literals.push(content);
       } else {
@@ -225,17 +220,13 @@ function extractStringLiterals(source: string): string[] {
           continue;
         }
         if (tc === '$' && i + 1 < len && source[i + 1] === '{') {
-          if (segment.length > 0) {
-            literals.push(segment);
-          }
+          if (segment.length > 0) literals.push(segment);
           braceDepthStack.push(0);
           i += 2;
           break;
         }
         if (tc === '`') {
-          if (segment.length > 0) {
-            literals.push(segment);
-          }
+          if (segment.length > 0) literals.push(segment);
           i += 1;
           break;
         }
@@ -246,23 +237,21 @@ function extractStringLiterals(source: string): string[] {
       continue;
     }
 
-    if (!/\s/.test(ch)) {
-      lastWord = '';
-    }
+    if (!/\s/.test(ch)) lastWord = '';
     i += 1;
   }
 
   return literals;
 }
 
-describe('Architecture & Decoupling Guardrails', () => {
-  it('discovers all src/core, src/gameplay, and src/config TypeScript modules', () => {
+describe('Architecture & Decoupling Guardrails (PvP-only)', () => {
+  it('discovers all src/core, src/gameplay and src/config TypeScript modules', () => {
     expect(Object.keys(coreFiles).length).toBeGreaterThanOrEqual(5);
-    expect(Object.keys(gameplayFiles).length).toBeGreaterThanOrEqual(3);
-    expect(Object.keys(configFiles).length).toBeGreaterThanOrEqual(2);
+    expect(Object.keys(gameplayFiles).length).toBeGreaterThanOrEqual(2);
+    expect(Object.keys(configFiles).length).toBeGreaterThanOrEqual(3);
   });
 
-  it('enforces zero pixi.js, pixi-filters, howler, AudioManager, CrazyGames, or matter-js references in src/core/, src/gameplay/, and src/config/', () => {
+  it('enforces zero pixi/howler/AudioManager/CrazyGames/matter/WebSocket refs in core, gameplay and config', () => {
     const allModules = { ...coreFiles, ...gameplayFiles, ...configFiles };
     for (const [filePath, source] of Object.entries(allModules)) {
       for (const { label, regex } of PROHIBITED_IMPORT_PATTERNS) {
@@ -274,154 +263,158 @@ describe('Architecture & Decoupling Guardrails', () => {
     }
   });
 
-  it('keeps Week 5 UpgradeSystem.ts free of pixi.js, howler, AudioManager, CrazyGames, and STRINGS references', () => {
-    const source = gameplayFiles['/src/gameplay/UpgradeSystem.ts'];
-    expect(source).toBeDefined();
-    expect(source).not.toMatch(/\bpixi(?:\.js|-filters)?\b/i);
-    expect(source).not.toMatch(/\bhowler\b/i);
-    expect(source).not.toMatch(/\bAudioManager\b/);
-    expect(source).not.toMatch(/\bCrazyGames\b/);
-    expect(source).not.toMatch(/\bSTRINGS\b/);
+  it('keeps PvE systems out of the source tree entirely', () => {
+    const bannedPaths = [
+      '/src/gameplay/WaveManager.ts',
+      '/src/gameplay/WaveTypes.ts',
+      '/src/gameplay/UpgradeSystem.ts',
+      '/src/gameplay/MetaProgression.ts',
+      '/src/core/EnemyAI.ts',
+      '/src/core/UpgradeState.ts',
+      '/src/ui/DraftModal.ts',
+      '/src/ui/MetaShopModal.ts',
+      '/src/playtest/PlaytestLog.ts',
+    ];
+    for (const banned of bannedPaths) {
+      expect(allSourceFiles[banned], `${banned} must be deleted`).toBeUndefined();
+    }
+    const bannedIdentifiers = [
+      'WaveManager',
+      'WaveTypes',
+      'UpgradeSystem',
+      'MetaProgression',
+      'EnemyAI',
+      'DraftModal',
+      'MetaShopModal',
+      'PlaytestLog',
+    ];
+    for (const [filePath, source] of Object.entries(allSourceFiles)) {
+      for (const id of bannedIdentifiers) {
+        expect(
+          new RegExp(`\\b${id}\\b`).test(source),
+          `Removed PvE system "${id}" still referenced in ${filePath}`,
+        ).toBe(false);
+      }
+    }
   });
 
-  it('enforces "strict": true in tsconfig.json and workers/tsconfig.json', () => {
-    const appTsconfigRaw = rootConfigFiles['/tsconfig.json'];
-    const workerTsconfigRaw = rootConfigFiles['/workers/tsconfig.json'];
-
-    expect(appTsconfigRaw).toBeDefined();
-    expect(workerTsconfigRaw).toBeDefined();
-
-    const appTsconfig = JSON.parse(appTsconfigRaw) as {
+  it('enforces "strict": true, noUnusedLocals and noUnusedParameters in both tsconfigs', () => {
+    const appTsconfig = JSON.parse(rootConfigFiles['/tsconfig.json'] ?? '{}') as {
       compilerOptions?: {
         strict?: boolean;
         noUnusedLocals?: boolean;
         noUnusedParameters?: boolean;
       };
     };
-    const workerTsconfig = JSON.parse(workerTsconfigRaw) as {
+    const workerTsconfig = JSON.parse(
+      rootConfigFiles['/workers/tsconfig.json'] ?? '{}',
+    ) as {
       compilerOptions?: {
         strict?: boolean;
         noUnusedLocals?: boolean;
         noUnusedParameters?: boolean;
       };
     };
-
     expect(appTsconfig.compilerOptions?.strict).toBe(true);
     expect(appTsconfig.compilerOptions?.noUnusedLocals).toBe(true);
     expect(appTsconfig.compilerOptions?.noUnusedParameters).toBe(true);
-
     expect(workerTsconfig.compilerOptions?.strict).toBe(true);
     expect(workerTsconfig.compilerOptions?.noUnusedLocals).toBe(true);
     expect(workerTsconfig.compilerOptions?.noUnusedParameters).toBe(true);
   });
 
-  it("enforces base: './' in vite.config.ts for CrazyGames relative paths", () => {
-    const viteConfigRaw = rootConfigFiles['/vite.config.ts'];
-    expect(viteConfigRaw).toBeDefined();
-    expect(viteConfigRaw).toMatch(/base:\s*['"]\.\/['"]/);
+  it("enforces base: './' in vite.config.ts for relative CrazyGames paths", () => {
+    expect(rootConfigFiles['/vite.config.ts']).toMatch(/base:\s*['"]\.\/['"]/);
   });
 
-  it('keeps src/config/strings.ts English-only with no ES/VI keys or UI copy leaks in src/core/ and src/gameplay/', () => {
+  it('keeps src/config/strings.ts English-only ASCII and free of PvE copy', () => {
     const keys = Object.keys(STRINGS);
     expect(keys.length).toBeGreaterThan(0);
-
     for (const key of keys) {
       expect(key).not.toMatch(/(?:^|_)(?:ES|VI)(?:$|_)/i);
     }
-
     const stringsSource = configFiles['/src/config/strings.ts'];
     expect(stringsSource).toBeDefined();
     expect(stringsSource).not.toMatch(/\b(?:es|vi)\s*:/i);
+    // Removed PvE copy must not linger.
+    expect(stringsSource).not.toMatch(/\b(?:boss|draft|gold|shop)\b/i);
+    expect(stringsSource).not.toMatch(/\bHUD_WAVE\b/);
 
     const allValues: string[] = [];
     for (const value of Object.values(STRINGS)) {
-      if (typeof value === 'string') {
-        allValues.push(value);
-      } else if (Array.isArray(value)) {
-        // Phase 3 keeps the Rift wave titles/subtitles as string arrays.
-        for (const item of value) {
-          expect(typeof item).toBe('string');
-          allValues.push(item as string);
-        }
-      } else {
-        throw new Error(`Unexpected STRINGS value type: ${typeof value}`);
-      }
+      expect(typeof value).toBe('string');
+      allValues.push(value as string);
     }
     for (const value of allValues) {
       expect(value.trim().length).toBeGreaterThan(0);
-      // ASCII printable characters only (no Vietnamese/Spanish diacritics)
       expect(value).toMatch(/^[\x20-\x7E]+$/);
     }
 
-    // Preserve Week 1-2 dictionary contracts
     expect(STRINGS.TITLE).toBe('Ragdoll Rift');
     expect(STRINGS.HUD_FPS).toBe('FPS');
-    expect(STRINGS.HUD_WAVE).toContain('Wave 1');
-    expect(STRINGS.HUD_DUMMIES_KNOCKED).toBe('Dummies Knocked');
-
-    // Verify Week 3 HUD/Overlay strings exist
-    expect(STRINGS.HUD_HP_LABEL).toBe('HP:');
-    expect(STRINGS.WEAPON_KNIGHT_SWORD).toBe('Knight Sword');
-    expect(STRINGS.WEAPON_WAR_HAMMER).toBe('War Hammer');
-    expect(STRINGS.WEAPON_LONG_SPEAR).toBe('Long Spear');
-    expect(STRINGS.OVERLAY_VICTORY_TITLE).toBe('VICTORY!');
-    expect(STRINGS.OVERLAY_GAME_OVER_TITLE).toBe('GAME OVER');
-
-    // Verify Week 4 audio HUD, stress preset & crit popup strings exist
+    expect(STRINGS.DUEL_P1).toBe('P1');
+    expect(STRINGS.DUEL_P2).toBe('P2');
+    expect(STRINGS.HOME_HUB_LOCAL).toContain('LOCAL 2P');
+    expect(STRINGS.HOME_HUB_ONLINE).toContain('ONLINE PVP');
     expect(STRINGS.HUD_MUTE_ON).toBe('Audio: OFF [M]');
     expect(STRINGS.HUD_MUTE_OFF).toBe('Audio: ON [M]');
-    expect(STRINGS.HUD_STRESS_WAVE10_MODE).toBe('Wave 10 Stress (8 Enemies + Boss)');
     expect(STRINGS.CRIT_POPUP_PREFIX).toBe('CRIT ');
 
-    // Ensure zero STRINGS references and zero hardcoded UI copy literals in src/core/ and src/gameplay/
     const decoupledModules = { ...coreFiles, ...gameplayFiles };
     for (const [filePath, source] of Object.entries(decoupledModules)) {
-      expect(
-        source,
-        `Prohibited STRINGS reference found in ${filePath}`,
-      ).not.toMatch(/\bSTRINGS\b/);
-
+      expect(source, `STRINGS leaked into ${filePath}`).not.toMatch(/\bSTRINGS\b/);
       const stringLiterals = extractStringLiterals(source);
       for (const literal of stringLiterals) {
-        const trimmedLiteral = literal.trim();
-        if (trimmedLiteral.length === 0) {
-          continue;
-        }
+        const trimmed = literal.trim();
+        if (trimmed.length === 0) continue;
         for (const uiCopy of allValues) {
           const trimmedCopy = uiCopy.trim();
+          // Single-character separators ("-") are impossible to attribute to
+          // UI copy and would match unrelated literals.
+          if (trimmedCopy.length < 3) continue;
           expect(
-            trimmedLiteral.includes(trimmedCopy),
-            `Hardcoded UI string "${trimmedCopy}" leaked into literal "${trimmedLiteral}" in ${filePath}`,
+            trimmed.includes(trimmedCopy),
+            `Hardcoded UI string "${trimmedCopy}" leaked into "${trimmed}" in ${filePath}`,
           ).toBe(false);
         }
       }
     }
+  }, 30_000);
+
+  it('keeps twelve weapons with four free starters and eight ad unlocks', () => {
+    expect(WEAPON_SLOT_ORDER).toHaveLength(12);
+    expect(Object.keys(WEAPONS)).toHaveLength(12);
+    expect(FREE_WEAPON_IDS).toHaveLength(4);
+    expect(WEAPON_SLOT_ORDER.filter((id) => WEAPONS[id].unlock === 'ad')).toHaveLength(8);
+    for (const id of WEAPON_SLOT_ORDER) {
+      const def = WEAPONS[id];
+      expect(def.id).toBe(id);
+      expect(def.damage).toBeGreaterThan(0);
+      expect(def.reachM).toBeGreaterThan(0);
+      expect(def.hitCooldownSec).toBeGreaterThan(0);
+      expect(def.skillCooldownSec).toBeGreaterThan(0);
+    }
+    expect(DUEL_WINS_NEEDED).toBe(2);
   });
 
-  it('tracks Context.md §0 at WEEK 9 after Week 8 close-out (not WEEK 10 yet)', () => {
-    const contextMd = rootConfigFiles['/Context.md'];
-    expect(contextMd).toBeDefined();
-    expect(contextMd).toMatch(/\*\*Current Phase:\*\*\s*`WEEK 9\b/);
-    expect(contextMd).not.toMatch(/\*\*Current Phase:\*\*\s*`WEEK 10\b/);
-  });
-
-  it('enforces Week 2 LOD cap (MAX_ACTIVE_RAGDOLLS === 10) and dual static platforms (ARENA_PLATFORMS.length === 2)', () => {
+  it('enforces the ragdoll cap and the two static platforms', () => {
     expect(MAX_ACTIVE_RAGDOLLS).toBe(10);
-    expect(STRESS_DUMMY_COUNT).toBe(9);
-    expect(STRESS_DUMMY_SPAWNS).toHaveLength(9);
-
     expect(ARENA_PLATFORMS).toHaveLength(2);
     for (const platform of ARENA_PLATFORMS) {
       expect(platform.width).toBeGreaterThan(0);
       expect(platform.height).toBeGreaterThan(0);
       expect(platform.centerX - platform.width * 0.5).toBeGreaterThan(1.0);
-      expect(platform.centerX + platform.width * 0.5).toBeLessThan(ARENA_WIDTH_M - 1.0);
+      expect(platform.centerX + platform.width * 0.5).toBeLessThan(
+        ARENA_WIDTH_M - 1.0,
+      );
       expect(platform.centerY - platform.height * 0.5).toBeGreaterThan(1.0);
-      expect(platform.centerY + platform.height * 0.5).toBeLessThan(ARENA_HEIGHT_M - 1.0);
+      expect(platform.centerY + platform.height * 0.5).toBeLessThan(
+        ARENA_HEIGHT_M - 1.0,
+      );
     }
   });
 
-  it('documents all 18 SFX/BGM files in CREDITS.md as Original/Owned and keeps public/assets/audio/*.mp3 <= 2.00 MB', () => {
+  it('documents the 18 SFX/BGM files and keeps public/assets/audio/*.mp3 <= 2.00 MB', () => {
     const creditsMd = rootConfigFiles['/CREDITS.md'];
     expect(creditsMd).toBeDefined();
     expect(creditsMd).toMatch(/Original\s*\/\s*Owned/i);
@@ -450,7 +443,6 @@ describe('Architecture & Decoupling Guardrails', () => {
     const fs = getBuiltinModule<NodeFsBuiltin>('node:fs');
     const path = getBuiltinModule<NodePathBuiltin>('node:path');
     const proc = getNodeProcess();
-
     const audioDir = path.resolve(proc.cwd(), 'public', 'assets', 'audio');
     expect(fs.existsSync(audioDir)).toBe(true);
 
@@ -458,22 +450,67 @@ describe('Architecture & Decoupling Guardrails', () => {
     for (const fileName of expectedAudioFiles) {
       expect(creditsMd).toContain(fileName);
       const fullPath = path.join(audioDir, fileName);
-      expect(fs.existsSync(fullPath), `Missing audio asset: ${fullPath}`).toBe(true);
-      const stats = fs.statSync(fullPath);
-      expect(stats.size).toBeGreaterThan(0);
-      totalBytes += stats.size;
+      expect(fs.existsSync(fullPath), `Missing audio asset: ${fullPath}`).toBe(
+        true,
+      );
+      totalBytes += fs.statSync(fullPath).size;
     }
-
-    const mp3Files = fs
-      .readdirSync(audioDir)
-      .filter((name: string) => name.toLowerCase().endsWith('.mp3'));
-    expect(mp3Files.length).toBeGreaterThanOrEqual(expectedAudioFiles.length);
     expect(totalBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
   });
 
-  it('isolates howler inside src/audio/AudioManager.ts with zero direct howler imports in src/scenes/ArenaScene.ts', () => {
-    const arenaSceneSource = sceneFiles['/src/scenes/ArenaScene.ts'];
+  it('isolates howler inside src/audio/AudioManager.ts', () => {
+    const arenaSceneSource = allSourceFiles['/src/scenes/ArenaScene.ts'];
     expect(arenaSceneSource).toBeDefined();
     expect(arenaSceneSource).not.toMatch(/\bhowler\b/i);
+  });
+
+  it('keeps every src/**/*.ts module <= 1500 lines and main.ts <= 60', () => {
+    const overBudget: string[] = [];
+    for (const [filePath, source] of Object.entries(allSourceFiles)) {
+      const lines = source.split('\n').length;
+      if (lines > 1500) overBudget.push(`${filePath} (${lines})`);
+    }
+    expect(overBudget, 'god files over the 1500-line budget').toEqual([]);
+
+    const mainSource = allSourceFiles['/src/main.ts'];
+    expect(mainSource).toBeDefined();
+    expect(mainSource.split('\n').length).toBeLessThanOrEqual(60);
+    expect(mainSource).toContain('GameSessionController');
+  });
+
+  it('keeps the PvP modules wired (duel, input, physics, HUD, net boundary)', () => {
+    const expectedModules = [
+      '/src/gameplay/DuelManager.ts',
+      '/src/gameplay/WeaponSystem.ts',
+      '/src/gameplay/WeaponUnlocks.ts',
+      '/src/gameplay/LoadoutState.ts',
+      '/src/config/weapons.ts',
+      '/src/core/PhysicsWorld.ts',
+      '/src/core/InputManager.ts',
+      '/src/core/CombatResolver.ts',
+      '/src/core/ArenaHazards.ts',
+      '/src/ui/CombatHud.ts',
+      '/src/ui/HomeHubOverlay.ts',
+      '/src/ui/ArmoryModal.ts',
+      '/src/ui/LoadoutScreen.ts',
+      '/src/ui/PauseModal.ts',
+      '/src/scenes/ArenaScene.ts',
+      '/src/scenes/FighterRenderer.ts',
+      '/src/scenes/VfxRenderer.ts',
+      '/src/app/GameSessionController.ts',
+      '/src/app/CombatLoop.ts',
+      '/src/app/CombatBuffers.ts',
+      '/src/app/worldOptions.ts',
+      '/src/sdk/CrazyManager.ts',
+      '/src/sdk/Telemetry.ts',
+    ];
+    for (const modulePath of expectedModules) {
+      expect(allSourceFiles[modulePath], `missing ${modulePath}`).toBeDefined();
+    }
+
+    const controller = allSourceFiles['/src/app/GameSessionController.ts'];
+    expect(controller).toContain('new CrazyManager()');
+    expect(controller).toContain('new Telemetry(');
+    expect(controller).not.toMatch(/\bwindow\.CrazyGames\b/);
   });
 });

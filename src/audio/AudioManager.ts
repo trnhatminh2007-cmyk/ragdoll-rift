@@ -8,6 +8,12 @@ export type SfxId =
   | 'swing_frying_pan'
   | 'swing_laser_sword'
   | 'swing_grenade_launcher'
+  | 'swing_shadow_scythe'
+  | 'swing_rocket_gauntlet'
+  | 'swing_tesla_staff'
+  | 'swing_storm_chakram'
+  | 'swing_frost_scepter'
+  | 'swing_gravity_railgun'
   | 'hit'
   | 'death'
   | 'pickup'
@@ -18,7 +24,14 @@ export type SfxId =
   | 'draft_open'
   | 'draft_pick'
   | 'victory'
-  | 'game_over';
+  | 'game_over'
+  | 'teleport'
+  | 'pickup_buff'
+  | 'crumble_crack'
+  | 'bumper_boing'
+  | 'parry_clang'
+  | 'laser_gate'
+  | 'meteor_impact';
 
 export interface AudioPlayOptions {
   rate?: number;
@@ -99,6 +112,12 @@ const SFX_IDS: readonly SfxId[] = [
   'swing_frying_pan',
   'swing_laser_sword',
   'swing_grenade_launcher',
+  'swing_shadow_scythe',
+  'swing_rocket_gauntlet',
+  'swing_tesla_staff',
+  'swing_storm_chakram',
+  'swing_frost_scepter',
+  'swing_gravity_railgun',
   'hit',
   'death',
   'pickup',
@@ -110,6 +129,13 @@ const SFX_IDS: readonly SfxId[] = [
   'draft_pick',
   'victory',
   'game_over',
+  'teleport',
+  'pickup_buff',
+  'crumble_crack',
+  'bumper_boing',
+  'parry_clang',
+  'laser_gate',
+  'meteor_impact',
 ];
 
 const SFX_PATHS: Readonly<Record<SfxId, string>> = {
@@ -119,6 +145,12 @@ const SFX_PATHS: Readonly<Record<SfxId, string>> = {
   swing_frying_pan: './assets/audio/swing_frying_pan.mp3',
   swing_laser_sword: './assets/audio/swing_laser_sword.mp3',
   swing_grenade_launcher: './assets/audio/swing_grenade_launcher.mp3',
+  swing_shadow_scythe: './assets/audio/swing_shadow_scythe.mp3',
+  swing_rocket_gauntlet: './assets/audio/swing_rocket_gauntlet.mp3',
+  swing_tesla_staff: './assets/audio/swing_tesla_staff.mp3',
+  swing_storm_chakram: './assets/audio/swing_storm_chakram.mp3',
+  swing_frost_scepter: './assets/audio/swing_frost_scepter.mp3',
+  swing_gravity_railgun: './assets/audio/swing_gravity_railgun.mp3',
   hit: './assets/audio/hit.mp3',
   death: './assets/audio/death.mp3',
   pickup: './assets/audio/pickup.mp3',
@@ -130,6 +162,13 @@ const SFX_PATHS: Readonly<Record<SfxId, string>> = {
   draft_pick: './assets/audio/draft_pick.mp3',
   victory: './assets/audio/victory.mp3',
   game_over: './assets/audio/game_over.mp3',
+  teleport: './assets/audio/teleport.mp3',
+  pickup_buff: './assets/audio/pickup_buff.mp3',
+  crumble_crack: './assets/audio/crumble_crack.mp3',
+  bumper_boing: './assets/audio/bumper_boing.mp3',
+  parry_clang: './assets/audio/parry_clang.mp3',
+  laser_gate: './assets/audio/laser_gate.mp3',
+  meteor_impact: './assets/audio/meteor_impact.mp3',
 };
 
 const BGM_PATH = './assets/audio/bgm.mp3';
@@ -142,6 +181,12 @@ export const WEAPON_SWING_SFX: Readonly<Record<WeaponId, SfxId>> = {
   frying_pan: 'swing_frying_pan',
   laser_sword: 'swing_laser_sword',
   grenade_launcher: 'swing_grenade_launcher',
+  shadow_scythe: 'swing_shadow_scythe',
+  rocket_gauntlet: 'swing_rocket_gauntlet',
+  tesla_staff: 'swing_tesla_staff',
+  storm_chakram: 'swing_storm_chakram',
+  frost_scepter: 'swing_frost_scepter',
+  gravity_railgun: 'swing_gravity_railgun',
 };
 
 function clampUnitVolume(volume: number, fallback: number): number {
@@ -198,6 +243,12 @@ export class AudioManager implements AudioController {
     swing_frying_pan: null,
     swing_laser_sword: null,
     swing_grenade_launcher: null,
+    swing_shadow_scythe: null,
+    swing_rocket_gauntlet: null,
+    swing_tesla_staff: null,
+    swing_storm_chakram: null,
+    swing_frost_scepter: null,
+    swing_gravity_railgun: null,
     hit: null,
     death: null,
     pickup: null,
@@ -209,6 +260,13 @@ export class AudioManager implements AudioController {
     draft_pick: null,
     victory: null,
     game_over: null,
+    teleport: null,
+    pickup_buff: null,
+    crumble_crack: null,
+    bumper_boing: null,
+    parry_clang: null,
+    laser_gate: null,
+    meteor_impact: null,
   };
   private bgm: HowlInstance | null = null;
   private sfxVolume: number;

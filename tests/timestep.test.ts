@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BOSS_KILL_SLOW_MO_DURATION_SEC,
-  BOSS_KILL_SLOW_MO_SCALE,
+  KO_SLOW_MO_DURATION_SEC,
+  KO_SLOW_MO_SCALE,
   FIXED_DT,
   FIXED_DT_SEC,
   MAX_FRAME_DELTA_MS,
@@ -147,8 +147,8 @@ describe('FixedTimestep (60Hz Accumulator & Accumulator-Safe Hit-Stop)', () => {
     const ts = new FixedTimestep();
     const observedDts: number[] = [];
 
-    expect(BOSS_KILL_SLOW_MO_DURATION_SEC).toBe(0.3);
-    expect(BOSS_KILL_SLOW_MO_SCALE).toBe(0.25);
+    expect(KO_SLOW_MO_DURATION_SEC).toBe(0.4);
+    expect(KO_SLOW_MO_SCALE).toBe(0.3);
 
     ts.triggerSlowMo(0.3, 0.25);
     expect(ts.isSlowMoActive).toBe(true);

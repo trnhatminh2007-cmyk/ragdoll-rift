@@ -78,7 +78,21 @@ CrazyGames Artwork Experiments requires **Landscape (16:9)**, **Portrait (3:4)**
 ---
 
 ## 4. Pre-Submit Portal Checklist (`Context.md` §7 & §8)
-- [ ] Verify relative `./assets/...` paths and `dist/ <= 8.00 MB`.
-- [ ] Confirm **no** custom Fullscreen button, **no** external ad scripts, **no** external links/socials.
-- [ ] Confirm privacy notice line is visible in Main Menu (`Context.md` §8.1).
+
+Week 9 re-check (CrazyGames SDK v3 + Live-Arena Home Hub pass):
+
+- [x] Relative `./assets/...` paths verified in `dist/index.html` (`href="./assets/..."`, `src="./assets/..."`).
+- [x] `dist/ <= 4.00 MB` (Week 9 build: 3.35 MB / 3,510,678 B; the brief's ceiling dropped from 8.00 MB to 4.00 MB).
+- [x] `CrazyManager.ts` wraps `game.loadingStart/Stop`, `gameplayStart/Stop`, `happytime`, `submitHighScore` and `data` cloud saves; no raw `window.CrazyGames` access outside `src/sdk/`.
+- [x] Midgame ads: never in the first 3 minutes, 45 s request timeout, skipped when adblock is detected or the SDK is missing.
+- [x] Rewarded ads: `revive`, `reroll`, `try_weapon`, `x2_gold` with a 2-minute cooldown per placement; the reward is granted only on `adFinished` and auto-granted when the SDK is unavailable.
+- [x] 14 telemetry events (`src/sdk/Telemetry.ts`) batched every 15 s + `sendBeacon` on `visibilitychange`; payload matches `workers/telemetry-worker.ts`; zero PII.
+- [x] Pause: HUD button (`>= 48 px`), `Esc` / `P`, `PauseModal` calls `gameplayStop()` and resumes with `gameplayStart()`.
+- [x] Home Hub: logo, `Best Wave | Gold | Weapon`, one yellow `PLAY` (text `#0F141E`), secondary `2P VERSUS / 2P CO-OP / SHOP / SETTINGS`, privacy line in the footer; 2P modes hidden on touch-only devices.
+- [x] **No** custom Fullscreen button, **no** external ad scripts, **no** external links/socials.
+- [x] 9-slice frames (`panel_frame`, `card_frame`, `btn_primary`, `btn_secondary`) shared by the Pixi HUD and the DOM overlays via `applyNineSliceDomStyle` / `arcade-theme.css`.
+- [x] `PEGI 12`: no red blood, no gore; sparks, smoke, armor shards and stars only.
+- [x] `MAX_ACTIVE_RAGDOLLS = 10`; `src/core` + `src/gameplay` free of pixi/howler/AudioManager/CrazyGames/STRINGS.
+- [x] `npm run typecheck`, `npm run typecheck:worker`, `npx vitest run` green.
 - [ ] Run **CrazyGames QA Tool** (100% pass) in Week 9–10 before clicking Submit Basic Launch.
+- [ ] Upload the 9 final covers (`marketing/covers/`) and the 3 portal screenshots (`marketing/screenshots/`).

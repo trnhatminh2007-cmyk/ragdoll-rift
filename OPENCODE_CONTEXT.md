@@ -1,7 +1,8 @@
-# OPENCODE_CONTEXT.md — Ragdoll Rift handoff (Week 7 closed as deviation, Week 8 closed `2026-12-06`)
+# OPENCODE_CONTEXT.md — Ragdoll Rift handoff (PvP Pivot Active — Gate P0 & P1 Closed `2026-12-15`)
 
-> Written 2026-12-05 so another agent (opencode) can continue while the Antigravity `/teamwork` quota recovers.
-> Read this file first, then `Context.md` (spec, source of truth) and `Lộ trình.md` (roadmap). Reply in Vietnamese to the user.
+> Current state (`2026-12-15`): **Gate P0 & P1 closed & pushed** (`26/26` Vitest files / `195/195` tests, clean `dist/` build). Next phase: **P2/P3 (Combat 3-Beat Polish & Art Sync)**.
+> Pivoted from legacy PvE roguelite waves to **2D Physics PvP Arena Brawler** (**12 weapons** with Normal Skill + Ultimate + 3-beat `SkillChoreography`, **4 multi-route maps** `54–56m × 22–23m` with timed `MapEvents`, **Local 2P / VS AI (`BotAi` 3 difficulties + 1-click Quick Play) / Training (`TrainingToolbar` + `TrainingDummy`) / Online PvP DO**).
+> Read `AGENTS.md` and `Context.md` first. Reply in Vietnamese to the user, keep answers short with clickable `file:///` links, and NEVER run `git commit` or `git push` unless the user says "go chốt ...".
 
 ## 1. Project
 - **Ragdoll Rift** (formerly "Wobble Brawl: Rogue Arena"): 2D ragdoll-physics roguelite brawler for **CrazyGames** (web, desktop + mobile).

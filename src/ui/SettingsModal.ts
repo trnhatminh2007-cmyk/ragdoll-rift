@@ -1,14 +1,19 @@
 import {
   DEFAULT_KEY_BINDINGS,
   DEFAULT_SETTINGS,
+  detectP2Preset,
   findBindingConflict,
   isValidKeyCode,
-  KEY_ACTIONS,
+  P1_KEY_ACTIONS,
+  P2_KEY_ACTIONS,
+  withP2Preset,
   type GameSettings,
   type KeyAction,
+  type P2Preset,
 } from '../config/settings';
 import type { ColorblindMode } from '../config/constants';
 import { STRINGS } from '../config/strings';
+import { formatKeyCodeLabel } from './icons';
 import { applyNineSliceDomStyle } from './uiAssetStyles';
 
 const FONT_STACK =
@@ -21,26 +26,26 @@ export interface SettingsModalCallbacks {
 }
 
 const KEY_LABELS: Record<KeyAction, string> = {
-  moveLeft: STRINGS.SETTINGS_KEY_MOVE_LEFT,
-  moveRight: STRINGS.SETTINGS_KEY_MOVE_RIGHT,
-  jump: STRINGS.SETTINGS_KEY_JUMP,
-  reset: STRINGS.SETTINGS_KEY_RESET,
+  p1MoveLeft: STRINGS.SETTINGS_KEY_MOVE_LEFT,
+  p1MoveRight: STRINGS.SETTINGS_KEY_MOVE_RIGHT,
+  p1Jump: STRINGS.SETTINGS_KEY_JUMP,
+  p1Attack: STRINGS.SETTINGS_KEY_ATTACK,
+  p1Skill: STRINGS.SETTINGS_KEY_SKILL,
+  p1Ultimate: STRINGS.SETTINGS_KEY_ULTIMATE,
+  p1WeaponPrev: STRINGS.SETTINGS_KEY_WEAPON_PREV,
+  p1WeaponNext: STRINGS.SETTINGS_KEY_WEAPON_NEXT,
+  p2MoveLeft: STRINGS.SETTINGS_KEY_MOVE_LEFT,
+  p2MoveRight: STRINGS.SETTINGS_KEY_MOVE_RIGHT,
+  p2Jump: STRINGS.SETTINGS_KEY_JUMP,
+  p2Attack: STRINGS.SETTINGS_KEY_ATTACK,
+  p2Skill: STRINGS.SETTINGS_KEY_SKILL,
+  p2Ultimate: STRINGS.SETTINGS_KEY_ULTIMATE,
+  p2WeaponPrev: STRINGS.SETTINGS_KEY_WEAPON_PREV,
+  p2WeaponNext: STRINGS.SETTINGS_KEY_WEAPON_NEXT,
 };
 
 function keyCodeLabel(code: string): string {
-  if (code === 'Space') {
-    return 'Space';
-  }
-  if (code.startsWith('Key')) {
-    return code.slice(3);
-  }
-  if (code.startsWith('Digit')) {
-    return code.slice(5);
-  }
-  if (code.startsWith('Arrow')) {
-    return code.replace('Arrow', '');
-  }
-  return code;
+  return formatKeyCodeLabel(code);
 }
 
 /**
@@ -75,13 +80,8 @@ export class SettingsModal {
         this.render();
         return;
       }
-      // Space is hardcoded to jump as well, so binding it to move/reset would
-      // fire two actions at once. It stays available for the Jump action.
-      if (e.code === 'Space' && pending !== 'jump') {
-        this.message = STRINGS.SETTINGS_KEY_RESERVED;
-        this.render();
-        return;
-      }
+      // Space is a fixed attack alias and is rejected by isValidKeyCode above;
+      // ShiftRight is bindable (P2's default ultimate).
       const conflict = findBindingConflict(this.settings.keyBindings, e.code, pending);
       if (conflict !== null) {
         this.message = STRINGS.SETTINGS_KEY_CONFLICT;
@@ -120,6 +120,7 @@ export class SettingsModal {
     };
     if (this.overlay === null) {
       this.overlay = document.createElement('div');
+      this.overlay.id = 'settings-modal';
       this.overlay.setAttribute('data-ui-control', 'true');
       this.overlay.style.cssText = [
         'position:absolute',
@@ -216,7 +217,16 @@ export class SettingsModal {
       overlay.appendChild(
         this.buildHeader(STRINGS.SETTINGS_KEYS_HEADER, '#ffd54f'),
       );
-      for (const action of KEY_ACTIONS) {
+      overlay.appendChild(
+        this.buildHeader(STRINGS.SETTINGS_P1_HEADER, '#00e5ff'),
+      );
+      for (const action of P1_KEY_ACTIONS) {
+        overlay.appendChild(this.buildKeyRow(action));
+      }
+      overlay.appendChild(
+        this.buildHeader(STRINGS.SETTINGS_P2_HEADER, '#76ff03'),
+      );
+      for (const action of P2_KEY_ACTIONS) {
         overlay.appendChild(this.buildKeyRow(action));
       }
       const hint = document.createElement('div');
@@ -228,6 +238,10 @@ export class SettingsModal {
         this.message.length > 0 ? 'center' : 'left'
       };color:${this.message.length > 0 ? '#ff8a65' : '#90a4ae'}`;
       overlay.appendChild(hint);
+
+      const buttonRow = document.createElement('div');
+      buttonRow.style.cssText =
+        'display:flex;gap:8px;justify-content:center;flex-wrap:wrap';
 
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -245,7 +259,40 @@ export class SettingsModal {
         this.emitChange();
         this.render();
       });
-      overlay.appendChild(reset);
+      buttonRow.appendChild(reset);
+
+      // Label reads as the preset it switches TO.
+      const presetButton = document.createElement('button');
+      presetButton.type = 'button';
+      presetButton.setAttribute('data-ui-control', 'true');
+      presetButton.textContent =
+        detectP2Preset(this.settings.keyBindings) === 'numpad'
+          ? STRINGS.SETTINGS_P2_PRESET_LAPTOP
+          : STRINGS.SETTINGS_P2_PRESET_NUMPAD;
+      presetButton.style.cssText =
+        'padding:8px 16px;border-radius:8px;border:1px solid #76ff03;background:#161c28;color:#76ff03;font-weight:700;font-size:13px;cursor:pointer';
+      applyNineSliceDomStyle(presetButton, 'btn_secondary', 8);
+      presetButton.addEventListener('click', () => {
+        const next: P2Preset =
+          detectP2Preset(this.settings.keyBindings) === 'numpad'
+            ? 'laptop'
+            : 'numpad';
+        this.settings = {
+          ...this.settings,
+          keyBindings: withP2Preset(this.settings.keyBindings, next),
+        };
+        this.message = '';
+        this.emitChange();
+        this.render();
+      });
+      buttonRow.appendChild(presetButton);
+      overlay.appendChild(buttonRow);
+
+      const presetHint = document.createElement('div');
+      presetHint.textContent = STRINGS.SETTINGS_P2_PRESET_HINT;
+      presetHint.style.cssText =
+        'font-size:11px;color:#90a4ae;width:min(620px,94vw);text-align:center';
+      overlay.appendChild(presetHint);
     } else {
       const note = document.createElement('div');
       note.textContent = STRINGS.SETTINGS_TOUCH_NOTE;

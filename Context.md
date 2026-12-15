@@ -8,10 +8,10 @@
 ---
 
 ## 0. ACTIVE PROJECT STATE (CHECK BEFORE EVERY TASK)
-- **Current Phase:** `WEEK 9 — Telemetry, SDK & Final QA (Phase 5: Meta + Accessibility + SDK)` *(Updated after Week 8 close-out)*
-- **Next Gate:** `Week 9 Deliverables` (14 telemetry events, CrazyManager SDK v3, final QA, submission assets). Playtest 1 Gate data remains **unproven**: Week 7 shipped without the 6–8 blind-tester run, so the gate is treated as a recorded deviation, not a PASS.
-- **Week 8 status:** closed `2026-12-06`. Meta shop + accessibility + Playtest 1 fixes shipped, then the CrazyGames-quality pass: mobile safe-zone layout, self-hosted fonts, per-weapon/event audio at 44.1 kHz MP3, Rift wave banner, tiered damage numbers, earlier draft (Waves 1/3/5/7). `dist` 3.31 MiB, `vitest` 136/136.
-- **Scope Lock:** **STRICTLY LOCKED**. Do NOT add unscheduled features, extra languages, online servers, or >16 cards. Log any new ideas in `BACKLOG.md`.
+- **Current Phase:** `PvP Launch Roadmap — Gate P0 & P1 Closed (2026-12-15) -> Next: P2/P3 Combat 3-Beat Polish & Art Sync`
+- **Current Build Scope:** **Ragdoll Rift** 2D physics PvP arena brawler featuring **12 weapons** (primary + Skill + Ultimate with 3-beat `SkillChoreography`), **4 themed maps** (`rift_colosseum`, `sky_bridges`, `magma_foundry`, `cyber_lab`) with timed `MapEvents`, **Local 2P**, **1P VS AI** (`BotAi` easy/normal/hard + 1-click Quick Play), **Training Mode** (`TrainingToolbar` + `TrainingDummy`), dedicated projectile/map sprites & 31 audio `.mp3` assets, and **Online PvP Worker/DO**.
+- **Gate P1 Verified:** `typecheck` + `typecheck:worker` 0 errors, `vitest` **26/26 files / 195/195 tests pass**, `vite build` clean.
+- **Historical Archive:** Legacy Week 1–8 PvE roguelite wave survival was replaced by the PvP pivot on `2026-12-08+`; `SUBMISSION_PREP.md` will be rewritten for PvP at Gate P6 before CrazyGames submission.
 
 ---
 
@@ -137,10 +137,12 @@ All assets must come from approved sources. **Never** use assets with unclear li
    - **Max Active Ragdolls:** `10` simultaneously (`≤ 60` bodies). Destroy defeated enemy bodies/joints after `1.5s` and convert to a fading static sprite.
    - **Cleanup & Pooling:** Recycle off-screen projectiles/debris beyond `cameraBounds + 100px`. Cap particles at `300` in a `PixiJS ParticleContainer`. Keep RAM `< 250 MB` and Draw Calls `< 80`.
 
-5. **Mobile Web & iOS Safari (`InputManager.ts`):**
-   - Auto-enable touch controls on `pointerdown` with `pointerType === 'touch'`.
+5. **Mobile Web & iOS Safari (`InputManager.ts` + `CombatHud.ts`):**
+   - Auto-enable touch controls on `pointerdown` with `pointerType === 'touch'` (Week 9 QA can force the layout with the dev-only `?touch=1` flag).
    - **Left 45% screen:** Floating movement/jump joystick (`60px` radius).
-   - **Right 55% screen:** Drag-to-aim & release-to-swing pad with `±12°` magnetic aim-assist toward nearest enemy/supply drop.
+   - **Right 55% screen:** Dedicated `ATTACK` + `JUMP` thumb buttons (`48px` radius, `≥48 × 48 px` hit areas) with `±12°` magnetic aim-assist toward the nearest enemy / supply drop. The old drag-to-swing pad is gone; swinging is one tap.
+   - **Top-right:** mute pill (no `[M]` keyboard suffix on touch) and a `56 × 56 px` Pause button (keyboard `Esc` / `P` on desktop). Pause opens the shared `PauseModal` (RESUME / RESTART / SETTINGS / HOME) and calls `CrazyManager.gameplayStop()`.
+   - **Short landscape (844 × 390):** the weapon dock drops to the bottom band, capped at `160 px` per pill and inset so it never sits under `ATTACK`; the onboarding hint and controls line are hidden.
    - **Touch UI & iOS Fixes:** Minimum `48 × 48 px` buttons with `12 px` spacing. Use `height: 100dvh` + `visualViewport` resize listener; set `touch-action: none; user-select: none; -webkit-touch-callout: none;` on `html, body, canvas`; unlock `Howler.ctx.resume()` on first touch and fallback to `html5: true` on iOS if WebAudio conflicts occur.
 
 6. **PEGI 12 & Accessibility:**

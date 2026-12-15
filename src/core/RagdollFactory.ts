@@ -3,12 +3,8 @@ import {
   ARM_HEIGHT_M,
   ARM_MASS_KG,
   ARM_WIDTH_M,
-  BASE_LEG_MOTOR_TORQUE,
-  BOSS_INITIAL_COOLDOWN_SEC,
   COLLISION_CATEGORY,
   COLLISION_MASK,
-  ENEMY_ARCHETYPES,
-  type EnemyArchetypeId,
   HEAD_MASS_KG,
   HEAD_RADIUS_M,
   HIP_LIMIT_RAD,
@@ -24,10 +20,20 @@ import {
   TORSO_HEIGHT_M,
   TORSO_MASS_KG,
   TORSO_WIDTH_M,
+  BASE_LEG_MOTOR_TORQUE,
+  HIT_COOLDOWN_SEC,
   WEAPON_HEIGHT_M,
   WEAPON_MASS_KG,
   WEAPON_WIDTH_M,
+  type WeaponId,
 } from '../config/constants';
+import {
+  DEFAULT_WEAPON_ID,
+  WEAPONS,
+  type WeaponDefinition,
+  type WeaponSkillId,
+  type WeaponUltimateId,
+} from '../config/weapons';
 
 export type RagdollPartName =
   | 'head'
@@ -56,7 +62,7 @@ export type WorldFixturePart =
 export interface FixtureTag {
   kind: 'fighter' | 'weapon' | 'world';
   fighterId: number;
-  part: RagdollPartName | 'weapon' | WorldFixturePart;
+  part?: RagdollPartName | 'weapon' | WorldFixturePart;
   hazardId?: string;
 }
 
@@ -64,34 +70,12 @@ export function isFixtureTag(value: unknown): value is FixtureTag {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  const obj = value as Record<string, unknown>;
-  const kind = obj.kind;
-  const fighterId = obj.fighterId;
-  const part = obj.part;
-  const hazardId = obj.hazardId;
-
-  if (kind !== 'fighter' && kind !== 'weapon' && kind !== 'world') {
-    return false;
-  }
-  if (typeof fighterId !== 'number' || !Number.isFinite(fighterId)) {
-    return false;
-  }
-  if (hazardId !== undefined && typeof hazardId !== 'string') {
-    return false;
-  }
+  const tag = value as { kind?: unknown; fighterId?: unknown };
   return (
-    part === 'head' ||
-    part === 'torso' ||
-    part === 'leftArm' ||
-    part === 'rightArm' ||
-    part === 'leftLeg' ||
-    part === 'rightLeg' ||
-    part === 'weapon' ||
-    part === 'ground' ||
-    part === 'wall' ||
-    part === 'spike_pit' ||
-    part === 'bounce_pad' ||
-    part === 'explosive_barrel'
+    (tag.kind === 'fighter' ||
+      tag.kind === 'weapon' ||
+      tag.kind === 'world') &&
+    typeof tag.fighterId === 'number'
   );
 }
 
@@ -104,19 +88,9 @@ export interface RagdollJoints {
   weaponJoint: planck.WeldJoint | null;
 }
 
-export type BossActionState = 'idle' | 'telegraph' | 'attack';
-export type BossActionKind =
-  | 'none'
-  | 'slam'
-  | 'charge'
-  | 'fireball'
-  | 'dive'
-  | 'roar';
-
 export interface RagdollFighter {
   fighterId: number;
   isPlayer: boolean;
-  archetype: EnemyArchetypeId | null;
   scale: number;
   massScale: number;
   spawnX: number;
@@ -124,17 +98,30 @@ export interface RagdollFighter {
   bodies: Record<RagdollPartName, planck.Body>;
   joints: RagdollJoints;
   weaponBody: planck.Body | null;
+
+  /** Per-duelist weapon state (both fighters may hold different arms). */
+  weaponId: WeaponId;
+  weaponReachM: number;
+  weaponWidthM: number;
+  weaponMassKg: number;
+  weaponDamage: number;
+  weaponKnockbackMult: number;
+  weaponSwingSpeedMult: number;
+  weaponHitCooldownSec: number;
+  weaponRanged: boolean;
+  weaponSkillId: WeaponSkillId;
+  weaponSkillCooldownSec: number;
+  weaponSkillDamage: number;
+  weaponSkillImpulse: number;
+  weaponUltimateDamage: number;
+  weaponUltimateImpulse: number;
+
   hp: number;
   maxHp: number;
   dead: boolean;
   destroyed: boolean;
-  deathTimerSec: number;
   invulnTimerSec: number;
-  attackCooldownSec: number;
   bounceCooldownSec: number;
-  hopTimerSec: number;
-  diveTimerSec: number;
-  aiPhase: number;
   cheatStiffnessTimerSec: number;
   hitCooldownSec: number;
   jumpCooldownSec: number;
@@ -146,20 +133,65 @@ export interface RagdollFighter {
   swingDir: number;
   smoothedAimAngleRad: number;
   aimInitialized: boolean;
+  aimWobblePhase: number;
+  worldAimAngleRad: number;
+  manualAimActive: boolean;
   stunTimerSec: number;
-  airJumpsRemaining: number;
-  bossActionState: BossActionState;
-  bossActionKind: BossActionKind;
-  bossActionTimerSec: number;
-  bossCooldownSec: number;
-  bossAttackCursor: number;
-  bossChargeDir: number;
-  /** -1/1 while committed to walking off a platform edge, 0 otherwise. */
-  platformDropDir: number;
-  /** Week 7 hotfix: detect an enemy that is not moving and nudge it loose. */
-  aiStuckTimerSec: number;
-  aiStuckAnchorX: number;
-  aiStuckAnchorY: number;
+  /** Movement slow: seconds remaining and multiplier while active. */
+  slowTimerSec: number;
+  slowFactor: number;
+  /** Advanced mobility state. */
+  airJumpsUsed: number;
+  dashCooldownSec: number;
+  wallKickCooldownSec: number;
+  /** Pickup buffs. */
+  furyTimerSec: number;
+  shieldHp: number;
+  hasteTimerSec: number;
+  /** Map hazard cooldowns (teleporter, saw, bumper, lava). */
+  teleportCooldownSec: number;
+  sawCooldownSec: number;
+  bumperCooldownSec: number;
+  lavaCooldownSec: number;
+  laserCooldownSec: number;
+  /** Skill choreography state machine (windup -> active -> impact). */
+  skillActId: number;
+  skillActPhase: number;
+  skillActTimerSec: number;
+  skillActDirX: number;
+  /** Bitmask of fighters already hit during the current active window. */
+  skillActHitMask: number;
+  /** Arc Tether: link target and remaining duration / tick timer. */
+  tetherTimerSec: number;
+  tetherTickSec: number;
+  tetherTargetFighterId: number;
+  /** Glacial Wall: ice pillar lifetime and world position. */
+  glacialWallSec: number;
+  glacialWallX: number;
+  glacialWallY: number;
+  /** Orbital Strike lock-on point stored at cast time. */
+  ultimateAimX: number;
+  ultimateAimY: number;
+
+  /** Active weapon skill cooldown (seconds remaining / total). */
+  skillCooldownSec: number;
+  skillCooldownMaxSec: number;
+  /** Knight sword Parry Dash window: incoming melee is reflected. */
+  parryTimerSec: number;
+  /** Frying pan Mega Bonk buff: the next landed hit stuns and pops up. */
+  megaBonkTimerSec: number;
+  /** After taking a launch, brief window where a hard floor/wall hit slams. */
+  slamWindowSec: number;
+  slamCooldownSec: number;
+  /** Fighter who landed the last hit (for parry / slam attribution). */
+  lastAttackerFighterId: number;
+
+  /** Ultimate meter 0..100 and the currently resolving ultimate. */
+  ultimateGauge: number;
+  activeUltimate: WeaponUltimateId | null;
+  ultimateDelaySec: number;
+  ultimateActiveSec: number;
+  ultimateTickSec: number;
 }
 
 export interface CreateRagdollOptions {
@@ -168,15 +200,10 @@ export interface CreateRagdollOptions {
   spawnX: number;
   spawnY: number;
   withWeapon: boolean;
-  archetype?: EnemyArchetypeId;
   scale?: number;
   massScale?: number;
   maxHp?: number;
-  weaponSpec?: {
-    reachM: number;
-    widthM: number;
-    massKg: number;
-  };
+  weapon?: WeaponDefinition;
 }
 
 export const RIGHT_SHOULDER_TORSO_LOCAL_X = 0.36;
@@ -192,7 +219,6 @@ const ARM_OFFSET_X = 0.36;
 const ARM_OFFSET_Y = 0.0;
 const LEG_OFFSET_X = 0.18;
 const LEG_OFFSET_Y = -0.86;
-const WEAPON_OFFSET_Y = -0.8;
 
 function mustCreateJoint<T extends planck.Joint>(
   world: planck.World,
@@ -223,22 +249,14 @@ export function createRagdoll(
       ? options.massScale
       : 1.0;
   const torqueScale = Math.max(0.6, massScale * scale);
-  const archetype = options.archetype ?? null;
-  const isBoss = archetype !== null && ENEMY_ARCHETYPES[archetype].isBoss;
   const maxHp =
     options.maxHp !== undefined && Number.isFinite(options.maxHp)
       ? options.maxHp
-      : isPlayer
-        ? PLAYER_MAX_HP
-        : 10;
+      : PLAYER_MAX_HP;
+  const weapon = options.weapon ?? WEAPONS[DEFAULT_WEAPON_ID];
 
   const groupIndex = -fighterId;
-  const categoryBits = isPlayer
-    ? COLLISION_CATEGORY.PLAYER
-    : COLLISION_CATEGORY.ENEMY;
-  const maskBits = isPlayer ? COLLISION_MASK.PLAYER : COLLISION_MASK.ENEMY;
-
-  const linearDamping = 0.35;
+  const linearDamping = 0.2;
   const angularDamping = 1.6;
 
   const torsoW = TORSO_WIDTH_M * scale;
@@ -260,11 +278,11 @@ export function createRagdoll(
   const torsoDensity = (TORSO_MASS_KG * massScale) / (torsoW * torsoH);
   torso.createFixture(new planck.Box(torsoW * 0.5, torsoH * 0.5), {
     density: torsoDensity,
-    friction: 0.45,
+    friction: 0.2,
     restitution: 0.05,
     filterGroupIndex: groupIndex,
-    filterCategoryBits: categoryBits,
-    filterMaskBits: maskBits,
+    filterCategoryBits: COLLISION_CATEGORY.PLAYER,
+    filterMaskBits: COLLISION_MASK.PLAYER,
     userData: { kind: 'fighter', fighterId, part: 'torso' } satisfies FixtureTag,
   });
 
@@ -281,8 +299,8 @@ export function createRagdoll(
     friction: 0.35,
     restitution: 0.1,
     filterGroupIndex: groupIndex,
-    filterCategoryBits: categoryBits,
-    filterMaskBits: maskBits,
+    filterCategoryBits: COLLISION_CATEGORY.PLAYER,
+    filterMaskBits: COLLISION_MASK.PLAYER,
     userData: { kind: 'fighter', fighterId, part: 'head' } satisfies FixtureTag,
   });
 
@@ -303,9 +321,13 @@ export function createRagdoll(
     friction: 0.3,
     restitution: 0.05,
     filterGroupIndex: groupIndex,
-    filterCategoryBits: categoryBits,
-    filterMaskBits: maskBits,
-    userData: { kind: 'fighter', fighterId, part: 'leftArm' } satisfies FixtureTag,
+    filterCategoryBits: COLLISION_CATEGORY.PLAYER,
+    filterMaskBits: COLLISION_MASK.PLAYER,
+    userData: {
+      kind: 'fighter',
+      fighterId,
+      part: 'leftArm',
+    } satisfies FixtureTag,
   });
 
   // Right Arm (weapon hand)
@@ -323,9 +345,13 @@ export function createRagdoll(
     friction: 0.3,
     restitution: 0.05,
     filterGroupIndex: groupIndex,
-    filterCategoryBits: categoryBits,
-    filterMaskBits: maskBits,
-    userData: { kind: 'fighter', fighterId, part: 'rightArm' } satisfies FixtureTag,
+    filterCategoryBits: COLLISION_CATEGORY.PLAYER,
+    filterMaskBits: COLLISION_MASK.PLAYER,
+    userData: {
+      kind: 'fighter',
+      fighterId,
+      part: 'rightArm',
+    } satisfies FixtureTag,
   });
 
   const legDensity = (LEG_MASS_KG * massScale) / (legW * legH);
@@ -336,18 +362,22 @@ export function createRagdoll(
       spawnX - LEG_OFFSET_X * scale,
       spawnY + LEG_OFFSET_Y * scale,
     ),
-    linearDamping,
+    linearDamping: 0.15,
     angularDamping: 1.8,
     allowSleep: false,
   });
   leftLeg.createFixture(new planck.Box(legW * 0.5, legH * 0.5), {
     density: legDensity,
-    friction: 0.45,
+    friction: 0.12,
     restitution: 0.02,
     filterGroupIndex: groupIndex,
-    filterCategoryBits: categoryBits,
-    filterMaskBits: maskBits,
-    userData: { kind: 'fighter', fighterId, part: 'leftLeg' } satisfies FixtureTag,
+    filterCategoryBits: COLLISION_CATEGORY.PLAYER,
+    filterMaskBits: COLLISION_MASK.PLAYER,
+    userData: {
+      kind: 'fighter',
+      fighterId,
+      part: 'leftLeg',
+    } satisfies FixtureTag,
   });
 
   // Right Leg
@@ -356,18 +386,22 @@ export function createRagdoll(
       spawnX + LEG_OFFSET_X * scale,
       spawnY + LEG_OFFSET_Y * scale,
     ),
-    linearDamping,
+    linearDamping: 0.15,
     angularDamping: 1.8,
     allowSleep: false,
   });
   rightLeg.createFixture(new planck.Box(legW * 0.5, legH * 0.5), {
     density: legDensity,
-    friction: 0.45,
+    friction: 0.12,
     restitution: 0.02,
     filterGroupIndex: groupIndex,
-    filterCategoryBits: categoryBits,
-    filterMaskBits: maskBits,
-    userData: { kind: 'fighter', fighterId, part: 'rightLeg' } satisfies FixtureTag,
+    filterCategoryBits: COLLISION_CATEGORY.PLAYER,
+    filterMaskBits: COLLISION_MASK.PLAYER,
+    userData: {
+      kind: 'fighter',
+      fighterId,
+      part: 'rightLeg',
+    } satisfies FixtureTag,
   });
 
   // RevoluteJoints
@@ -473,13 +507,10 @@ export function createRagdoll(
   let weaponJoint: planck.WeldJoint | null = null;
 
   if (withWeapon) {
-    const weaponW = options.weaponSpec?.widthM ?? WEAPON_WIDTH_M;
-    const weaponH = options.weaponSpec?.reachM ?? WEAPON_HEIGHT_M;
-    const weaponMass = options.weaponSpec?.massKg ?? WEAPON_MASS_KG;
-    const weaponOffsetY =
-      options.weaponSpec !== undefined
-        ? -(0.32 * scale + weaponH * 0.42)
-        : WEAPON_OFFSET_Y * scale;
+    const weaponW = weapon.widthM > 0 ? weapon.widthM : WEAPON_WIDTH_M;
+    const weaponH = weapon.reachM > 0 ? weapon.reachM : WEAPON_HEIGHT_M;
+    const weaponMass = weapon.massKg > 0 ? weapon.massKg : WEAPON_MASS_KG;
+    const weaponOffsetY = -(0.32 * scale + weaponH * 0.42);
 
     weaponBody = world.createDynamicBody({
       position: new planck.Vec2(
@@ -519,7 +550,6 @@ export function createRagdoll(
   return {
     fighterId,
     isPlayer,
-    archetype,
     scale,
     massScale,
     spawnX,
@@ -541,17 +571,27 @@ export function createRagdoll(
       weaponJoint,
     },
     weaponBody,
+    weaponId: weapon.id,
+    weaponReachM: weapon.reachM,
+    weaponWidthM: weapon.widthM,
+    weaponMassKg: weapon.massKg,
+    weaponDamage: weapon.damage,
+    weaponKnockbackMult: weapon.knockbackMultiplier,
+    weaponSwingSpeedMult: weapon.swingSpeedMultiplier,
+    weaponHitCooldownSec: weapon.hitCooldownSec || HIT_COOLDOWN_SEC,
+    weaponRanged: weapon.ranged,
+    weaponSkillId: weapon.skill,
+    weaponSkillCooldownSec: weapon.skillCooldownSec,
+    weaponSkillDamage: weapon.skillDamage,
+    weaponSkillImpulse: weapon.skillImpulse,
+    weaponUltimateDamage: weapon.ultimateDamage,
+    weaponUltimateImpulse: weapon.ultimateImpulse,
     hp: maxHp,
     maxHp,
     dead: false,
     destroyed: false,
-    deathTimerSec: 0,
     invulnTimerSec: 0,
-    attackCooldownSec: 0,
     bounceCooldownSec: 0,
-    hopTimerSec: 0,
-    diveTimerSec: 0,
-    aiPhase: fighterId * 0.85,
     cheatStiffnessTimerSec: 0,
     hitCooldownSec: 0,
     jumpCooldownSec: 0,
@@ -563,18 +603,48 @@ export function createRagdoll(
     swingDir: 1,
     smoothedAimAngleRad: 0,
     aimInitialized: false,
+    aimWobblePhase: options.fighterId * 1.7,
+    worldAimAngleRad: options.fighterId === 1 ? 0 : Math.PI,
+    manualAimActive: false,
     stunTimerSec: 0,
-    airJumpsRemaining: 0,
-    bossActionState: 'idle',
-    bossActionKind: 'none',
-    bossActionTimerSec: 0,
-    bossCooldownSec: isBoss ? BOSS_INITIAL_COOLDOWN_SEC : 0,
-    bossAttackCursor: 0,
-    bossChargeDir: 1,
-    platformDropDir: 0,
-    aiStuckTimerSec: 0,
-    aiStuckAnchorX: spawnX,
-    aiStuckAnchorY: spawnY,
+    slowTimerSec: 0,
+    slowFactor: 1,
+    airJumpsUsed: 0,
+    dashCooldownSec: 0,
+    wallKickCooldownSec: 0,
+    furyTimerSec: 0,
+    shieldHp: 0,
+    hasteTimerSec: 0,
+    teleportCooldownSec: 0,
+    sawCooldownSec: 0,
+    bumperCooldownSec: 0,
+    lavaCooldownSec: 0,
+    laserCooldownSec: 0,
+    skillActId: 0,
+    skillActPhase: 0,
+    skillActTimerSec: 0,
+    skillActDirX: 1,
+    skillActHitMask: 0,
+    tetherTimerSec: 0,
+    tetherTickSec: 0,
+    tetherTargetFighterId: 0,
+    glacialWallSec: 0,
+    glacialWallX: 0,
+    glacialWallY: 0,
+    ultimateAimX: 0,
+    ultimateAimY: 0,
+    skillCooldownSec: 0,
+    skillCooldownMaxSec: weapon.skillCooldownSec,
+    parryTimerSec: 0,
+    megaBonkTimerSec: 0,
+    slamWindowSec: 0,
+    slamCooldownSec: 0,
+    lastAttackerFighterId: 0,
+    ultimateGauge: 0,
+    activeUltimate: null,
+    ultimateDelaySec: 0,
+    ultimateActiveSec: 0,
+    ultimateTickSec: 0,
   };
 }
 
@@ -606,14 +676,57 @@ export function destroyRagdoll(
   }
 }
 
+/**
+ * Rebuild the Planck weapon body (dimensions, mass, weld joint) when a duelist
+ * cycles to a different arm. Never call inside `world.step()`.
+ */
 export function reconfigureFighterWeapon(
   world: planck.World,
   fighter: RagdollFighter,
-  reachM: number,
-  widthM: number,
-  massKg: number,
+  def: WeaponDefinition,
 ): void {
-  if (fighter.destroyed || fighter.weaponBody === null) {
+  if (fighter.destroyed) {
+    return;
+  }
+
+  fighter.weaponId = def.id;
+  fighter.weaponReachM = def.reachM;
+  fighter.weaponWidthM = def.widthM;
+  fighter.weaponMassKg = def.massKg;
+  fighter.weaponDamage = def.damage;
+  fighter.weaponKnockbackMult = def.knockbackMultiplier;
+  fighter.weaponSwingSpeedMult = def.swingSpeedMultiplier;
+  fighter.weaponHitCooldownSec = def.hitCooldownSec;
+  fighter.weaponRanged = def.ranged;
+  fighter.weaponSkillId = def.skill;
+  fighter.weaponSkillCooldownSec = def.skillCooldownSec;
+  fighter.weaponSkillDamage = def.skillDamage;
+  fighter.weaponSkillImpulse = def.skillImpulse;
+  fighter.weaponUltimateDamage = def.ultimateDamage;
+  fighter.weaponUltimateImpulse = def.ultimateImpulse;
+  fighter.skillCooldownMaxSec = def.skillCooldownSec;
+  // Keep the remaining cooldown across weapon swaps so cycling cannot reset it.
+  fighter.skillCooldownSec = Math.min(
+    fighter.skillCooldownSec,
+    def.skillCooldownSec,
+  );
+  fighter.parryTimerSec = 0;
+  fighter.megaBonkTimerSec = 0;
+  fighter.slowTimerSec = 0;
+  fighter.slowFactor = 1;
+  fighter.airJumpsUsed = 0;
+  fighter.dashCooldownSec = 0;
+  fighter.wallKickCooldownSec = 0;
+  fighter.tetherTimerSec = 0;
+  fighter.tetherTickSec = 0;
+  fighter.tetherTargetFighterId = 0;
+  fighter.glacialWallSec = 0;
+  fighter.glacialWallX = 0;
+  fighter.glacialWallY = 0;
+  fighter.ultimateAimX = 0;
+  fighter.ultimateAimY = 0;
+
+  if (fighter.weaponBody === null) {
     return;
   }
 
@@ -627,7 +740,7 @@ export function reconfigureFighterWeapon(
   const a = rightArm.getAngle();
   const sinA = Math.sin(a);
   const cosA = Math.cos(a);
-  const offsetAlongArm = 0.32 * fighter.scale + reachM * 0.42;
+  const offsetAlongArm = 0.32 * fighter.scale + def.reachM * 0.42;
 
   const weaponBody = fighter.weaponBody;
   weaponBody.setTransform(
@@ -646,20 +759,23 @@ export function reconfigureFighterWeapon(
     f = next;
   }
 
-  const weaponDensity = massKg / (widthM * reachM);
-  weaponBody.createFixture(new planck.Box(widthM * 0.5, reachM * 0.5), {
-    density: weaponDensity,
-    friction: 0.2,
-    restitution: 0.25,
-    filterGroupIndex: -fighter.fighterId,
-    filterCategoryBits: COLLISION_CATEGORY.WEAPON,
-    filterMaskBits: COLLISION_MASK.WEAPON,
-    userData: {
-      kind: 'weapon',
-      fighterId: fighter.fighterId,
-      part: 'weapon',
-    } satisfies FixtureTag,
-  });
+  const weaponDensity = def.massKg / (def.widthM * def.reachM);
+  weaponBody.createFixture(
+    new planck.Box(def.widthM * 0.5, def.reachM * 0.5),
+    {
+      density: weaponDensity,
+      friction: 0.2,
+      restitution: 0.25,
+      filterGroupIndex: -fighter.fighterId,
+      filterCategoryBits: COLLISION_CATEGORY.WEAPON,
+      filterMaskBits: COLLISION_MASK.WEAPON,
+      userData: {
+        kind: 'weapon',
+        fighterId: fighter.fighterId,
+        part: 'weapon',
+      } satisfies FixtureTag,
+    },
+  );
   weaponBody.resetMassData();
   weaponBody.setAwake(true);
 

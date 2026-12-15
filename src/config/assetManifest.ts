@@ -7,7 +7,28 @@ export type PropAssetId =
   | 'spike_pit'
   | 'explosive_barrel'
   | 'healing_apple'
-  | 'shockwave_bomb';
+  | 'shockwave_bomb'
+  | 'moving_platform'
+  | 'crumble_platform'
+  | 'saw_blade'
+  | 'teleporter_pad'
+  | 'bumper_orb'
+  | 'wind_zone'
+  | 'buff_fury'
+  | 'buff_shield'
+  | 'buff_haste'
+  | 'meteor_hazard_warn'
+  | 'supply_crate'
+  | 'lava_surface'
+  | 'void_mist'
+  | 'laser_gate'
+  | 'meteor_rock'
+  | 'prop_grenade'
+  | 'prop_nuke_warhead'
+  | 'prop_frost_bolt'
+  | 'prop_glacial_wall'
+  | 'prop_spear_lunge'
+  | 'prop_rail_bolt';
 
 export type UiAssetId =
   | 'panel_frame'
@@ -22,6 +43,27 @@ export const AVAILABLE_PROP_ASSETS: readonly PropAssetId[] = [
   'explosive_barrel',
   'healing_apple',
   'shockwave_bomb',
+  'moving_platform',
+  'crumble_platform',
+  'saw_blade',
+  'teleporter_pad',
+  'bumper_orb',
+  'wind_zone',
+  'buff_fury',
+  'buff_shield',
+  'buff_haste',
+  'meteor_hazard_warn',
+  'supply_crate',
+  'lava_surface',
+  'void_mist',
+  'laser_gate',
+  'meteor_rock',
+  'prop_grenade',
+  'prop_nuke_warhead',
+  'prop_frost_bolt',
+  'prop_glacial_wall',
+  'prop_spear_lunge',
+  'prop_rail_bolt',
 ] as const;
 
 export const AVAILABLE_UI_ASSETS: readonly UiAssetId[] = [

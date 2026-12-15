@@ -13,6 +13,60 @@ export interface KeyValueStore {
 
 export const META_SAVE_KEY = 'ragdoll_rift_meta_v1';
 export const SETTINGS_SAVE_KEY = 'ragdoll_rift_settings_v1';
+/** Persisted rewarded-ad weapon unlocks (account-wide). */
+export const WEAPON_UNLOCK_SAVE_KEY = 'ragdoll_rift_weapons_v1';
+
+/** Minimal shape of `CrazyGames.SDK.data` (Week 9 cloud save). */
+export interface CrazyCloudDataStore {
+  getItem?(key: string): string | null;
+  setItem?(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+/**
+ * Week 9: local storage mirrored into the CrazyGames cloud data store.
+ *
+ * Reads prefer the cloud copy (so progress follows the player between
+ * machines) and fall back to the local copy; writes go to both, each wrapped so
+ * a blocked cookie jar or a quota error never breaks a run.
+ */
+export function createHybridStorage(
+  cloud: CrazyCloudDataStore | null,
+): KeyValueStore {
+  const local = createSafeStorage();
+  if (cloud === null) {
+    return local;
+  }
+  return {
+    read: (key) => {
+      try {
+        const remote = cloud.getItem?.(key) ?? null;
+        if (remote !== null) {
+          return remote;
+        }
+      } catch {
+        // Fall back to the local copy.
+      }
+      return local.read(key);
+    },
+    write: (key, value) => {
+      local.write(key, value);
+      try {
+        cloud.setItem?.(key, value);
+      } catch {
+        // Cloud save is best-effort; the local copy is already written.
+      }
+    },
+    remove: (key) => {
+      local.remove(key);
+      try {
+        cloud.removeItem?.(key);
+      } catch {
+        // Ignore.
+      }
+    },
+  };
+}
 
 export function createSafeStorage(): KeyValueStore {
   const memory = new Map<string, string>();
