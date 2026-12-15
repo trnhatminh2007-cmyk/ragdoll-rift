@@ -62,6 +62,20 @@ export function getMapThemedPropPath(
   return `./assets/maps/${id}/${prop}.png`;
 }
 
+export const FIGHTER_SKIN_IDS = ['p1', 'p2'] as const;
+export type FighterSkinId = (typeof FIGHTER_SKIN_IDS)[number];
+
+export const FIGHTER_PART_IDS = ['head', 'torso', 'arm', 'leg'] as const;
+export type FighterPartId = (typeof FIGHTER_PART_IDS)[number];
+
+/** Canonical relative URL for cel-shaded modular fighter limb/armor sprites. */
+export function getFighterPartPath(
+  skin: FighterSkinId,
+  part: FighterPartId,
+): string {
+  return `./assets/fighters/${skin}/${part}.png`;
+}
+
 /** Organized prop & pickup paths (`maps/<mapId>/`, `maps/shared/`, and `pickups/`). */
 export const PROP_ASSET_PATHS: Readonly<Record<PropAssetId, string>> = {
   platform: './assets/maps/rift_colosseum/platform.png',

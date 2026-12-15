@@ -17,6 +17,10 @@ import {
   type ColorblindMode,
   type WeaponId,
 } from '../config/constants';
+import type {
+  FighterPartId,
+  FighterSkinId,
+} from '../config/assetPaths';
 import { WEAPONS } from '../config/weapons';
 import type { PhysicsWorld } from '../core/PhysicsWorld';
 import type { RagdollFighter } from '../core/RagdollFactory';
@@ -99,13 +103,13 @@ function shade(color: number, factor: number): number {
 
 export interface FighterVisual {
   fighter: RagdollFighter;
-  torso: Graphics;
+  torso: Container;
   head: Container;
   visor: Graphics;
-  leftArm: Graphics;
-  rightArm: Graphics;
-  leftLeg: Graphics;
-  rightLeg: Graphics;
+  leftArm: Container;
+  rightArm: Container;
+  leftLeg: Container;
+  rightLeg: Container;
   primaryColor: number;
   accentColor: number;
   weapon: Container | null;
@@ -536,12 +540,12 @@ export class FighterRenderer {
     }
     this.fighterVisuals.pop();
 
-    this.detachAndDestroyGraphic(v.leftLeg);
-    this.detachAndDestroyGraphic(v.rightLeg);
-    this.detachAndDestroyGraphic(v.leftArm);
-    this.detachAndDestroyGraphic(v.torso);
+    this.detachAndDestroyContainer(v.leftLeg);
+    this.detachAndDestroyContainer(v.rightLeg);
+    this.detachAndDestroyContainer(v.leftArm);
+    this.detachAndDestroyContainer(v.torso);
     this.detachAndDestroyContainer(v.head);
-    this.detachAndDestroyGraphic(v.rightArm);
+    this.detachAndDestroyContainer(v.rightArm);
     if (v.weapon !== null) this.detachAndDestroyContainer(v.weapon);
     if (v.swingTrail !== null) this.detachAndDestroyGraphic(v.swingTrail);
     if (v.scarf !== null) this.detachAndDestroyGraphic(v.scarf);
@@ -651,9 +655,42 @@ export class FighterRenderer {
       .fill(def.accentColor);
   }
 
+  private makePartSpriteContainer(
+    tex: Texture,
+    targetW: number,
+    targetH: number,
+    offsetY = 0,
+  ): Container {
+    const c = new Container();
+    const sprite = new Sprite(tex);
+    sprite.anchor.set(0.5, 0.5);
+    sprite.width = targetW;
+    sprite.height = targetH;
+    sprite.position.set(0, offsetY);
+    c.addChild(sprite);
+    return c;
+  }
+
   private createFighterVisual(fighter: RagdollFighter): FighterVisual {
     const isP1 = fighter.fighterId === 1;
     const side: 1 | 2 = isP1 ? 1 : 2;
+    const skin: FighterSkinId = isP1 ? 'p1' : 'p2';
+    const useSprites =
+      fighter.isPlayer &&
+      this.host.colorblindMode === 'default' &&
+      this.host.getFighterPartTexture !== undefined;
+    const headTex = useSprites
+      ? this.host.getFighterPartTexture?.(skin, 'head')
+      : undefined;
+    const torsoTex = useSprites
+      ? this.host.getFighterPartTexture?.(skin, 'torso')
+      : undefined;
+    const armTex = useSprites
+      ? this.host.getFighterPartTexture?.(skin, 'arm')
+      : undefined;
+    const legTex = useSprites
+      ? this.host.getFighterPartTexture?.(skin, 'leg')
+      : undefined;
     const colors: FighterColors = fighter.isPlayer
       ? resolveFighterColors(this.host.colorblindMode, side)
       : { primary: 0x90a4ae, accent: 0xb0bec5, outline: 0xeceff1 };
@@ -692,153 +729,186 @@ export class FighterRenderer {
         .fill({ color: dark, alpha: 0.7 });
     };
 
-    const leftLeg = makeLimb(legW, legH, 0.55);
-    leftLeg
-      .roundRect(-legW * 0.62, -legH * 0.5, legW * 1.24, legH * 0.24, 3 * s)
-      .fill(mid)
-      .stroke({ color: outline, width: 1.4 });
-    const rightLeg = makeLimb(legW, legH, 0.55);
-    rightLeg
-      .roundRect(-legW * 0.62, -legH * 0.5, legW * 1.24, legH * 0.24, 3 * s)
-      .fill(mid)
-      .stroke({ color: outline, width: 1.4 });
+    const buildLegGraphic = (): Graphics => {
+      const g = makeLimb(legW, legH, 0.55);
+      g.roundRect(-legW * 0.62, -legH * 0.5, legW * 1.24, legH * 0.24, 3 * s)
+        .fill(mid)
+        .stroke({ color: outline, width: 1.4 });
+      return g;
+    };
+    const buildArmGraphic = (): Graphics => {
+      const g = makeLimb(armW, armH);
+      g.roundRect(-armW * 0.72, -armH * 0.5, armW * 1.44, armH * 0.2, 2 * s)
+        .fill(mid)
+        .stroke({ color: outline, width: 1.3 });
+      return g;
+    };
 
-    const leftArm = makeLimb(armW, armH);
-    leftArm
-      .roundRect(-armW * 0.72, -armH * 0.5, armW * 1.44, armH * 0.2, 2 * s)
-      .fill(mid)
-      .stroke({ color: outline, width: 1.3 });
-    const rightArm = makeLimb(armW, armH);
-    rightArm
-      .roundRect(-armW * 0.72, -armH * 0.5, armW * 1.44, armH * 0.2, 2 * s)
-      .fill(mid)
-      .stroke({ color: outline, width: 1.3 });
+    const leftLeg: Container =
+      legTex !== undefined
+        ? this.makePartSpriteContainer(legTex, legW * 1.55, legH * 1.48, -legW * 0.25)
+        : buildLegGraphic();
+    const rightLeg: Container =
+      legTex !== undefined
+        ? this.makePartSpriteContainer(legTex, legW * 1.55, legH * 1.48, -legW * 0.25)
+        : buildLegGraphic();
+    const leftArm: Container =
+      armTex !== undefined
+        ? this.makePartSpriteContainer(armTex, armW * 1.65, armH * 1.48, -armW * 0.22)
+        : buildArmGraphic();
+    const rightArm: Container =
+      armTex !== undefined
+        ? this.makePartSpriteContainer(armTex, armW * 1.65, armH * 1.48, -armW * 0.22)
+        : buildArmGraphic();
 
     // Torso: broad shoulders tapering to a narrow waist with angular armor plates + neck collar.
-    const torso = new Graphics()
-      // Neck connector tucked cleanly behind the helmet
-      .roundRect(-torsoW * 0.2, -torsoH * 0.82, torsoW * 0.4, torsoH * 0.38, 4 * s)
-      .fill(dark)
-      .stroke({ color: outline, width: 1.4 })
-      // Lower pelvis hip guard bridging smoothly into the legs
-      .roundRect(-torsoW * 0.42, torsoH * 0.36, torsoW * 0.84, torsoH * 0.24, 4 * s)
-      .fill(dark)
-      .stroke({ color: outline, width: 1.4 })
-      // Outer chest silhouette (broad upper chest -> narrow tapered waist)
-      .moveTo(-torsoW * 0.68, -torsoH * 0.5)
-      .lineTo(torsoW * 0.68, -torsoH * 0.5)
-      .lineTo(torsoW * 0.72, -torsoH * 0.24)
-      .lineTo(torsoW * 0.36, torsoH * 0.3)
-      .lineTo(torsoW * 0.42, torsoH * 0.5)
-      .lineTo(-torsoW * 0.42, torsoH * 0.5)
-      .lineTo(-torsoW * 0.36, torsoH * 0.3)
-      .lineTo(-torsoW * 0.72, -torsoH * 0.24)
-      .closePath()
-      .fill(primary)
-      .stroke({ color: outline, width: 1.8 })
-      // Angled inner breastplate
-      .moveTo(-torsoW * 0.52, -torsoH * 0.4)
-      .lineTo(torsoW * 0.52, -torsoH * 0.4)
-      .lineTo(torsoW * 0.3, torsoH * 0.2)
-      .lineTo(0, torsoH * 0.27)
-      .lineTo(-torsoW * 0.3, torsoH * 0.2)
-      .closePath()
-      .fill(mid)
-      .stroke({ color: rim, width: 1.1 })
-      // Chest highlight facet
-      .moveTo(-torsoW * 0.46, -torsoH * 0.36)
-      .lineTo(-torsoW * 0.14, -torsoH * 0.36)
-      .lineTo(-torsoW * 0.2, torsoH * 0.14)
-      .lineTo(-torsoW * 0.3, torsoH * 0.12)
-      .closePath()
-      .fill({ color: light, alpha: 0.7 })
-      // Angled left & right pauldrons
-      .moveTo(-torsoW * 0.88, -torsoH * 0.4)
-      .lineTo(-torsoW * 0.42, -torsoH * 0.56)
-      .lineTo(-torsoW * 0.38, -torsoH * 0.26)
-      .lineTo(-torsoW * 0.78, -torsoH * 0.2)
-      .closePath()
-      .fill(dark)
-      .stroke({ color: rim, width: 1.2 })
-      .moveTo(torsoW * 0.88, -torsoH * 0.4)
-      .lineTo(torsoW * 0.42, -torsoH * 0.56)
-      .lineTo(torsoW * 0.38, -torsoH * 0.26)
-      .lineTo(torsoW * 0.78, -torsoH * 0.2)
-      .closePath()
-      .fill(dark)
-      .stroke({ color: rim, width: 1.2 })
-      // Energy core
-      .circle(0, -torsoH * 0.08, torsoW * 0.16)
-      .fill({ color: accent, alpha: 0.28 })
-      .circle(0, -torsoH * 0.08, torsoW * 0.095)
-      .fill(accent)
-      .circle(0, -torsoH * 0.08, torsoW * 0.04)
-      .fill(0xffffff)
-      // Narrow tapered waist belt
-      .moveTo(-torsoW * 0.4, torsoH * 0.25)
-      .lineTo(torsoW * 0.4, torsoH * 0.25)
-      .lineTo(torsoW * 0.35, torsoH * 0.44)
-      .lineTo(-torsoW * 0.35, torsoH * 0.44)
-      .closePath()
-      .fill(dark)
-      .stroke({ color: outline, width: 1.2 })
-      .moveTo(-torsoW * 0.1, torsoH * 0.26)
-      .lineTo(torsoW * 0.1, torsoH * 0.26)
-      .lineTo(torsoW * 0.08, torsoH * 0.43)
-      .lineTo(-torsoW * 0.08, torsoH * 0.43)
-      .closePath()
-      .fill(accent);
+    const torso: Container =
+      torsoTex !== undefined
+        ? this.makePartSpriteContainer(
+            torsoTex,
+            torsoW * 1.82,
+            torsoH * 1.64,
+            -torsoH * 0.08,
+          )
+        : new Graphics()
+            // Neck connector tucked cleanly behind the helmet
+            .roundRect(-torsoW * 0.2, -torsoH * 0.82, torsoW * 0.4, torsoH * 0.38, 4 * s)
+            .fill(dark)
+            .stroke({ color: outline, width: 1.4 })
+            // Lower pelvis hip guard bridging smoothly into the legs
+            .roundRect(-torsoW * 0.42, torsoH * 0.36, torsoW * 0.84, torsoH * 0.24, 4 * s)
+            .fill(dark)
+            .stroke({ color: outline, width: 1.4 })
+            // Outer chest silhouette (broad upper chest -> narrow tapered waist)
+            .moveTo(-torsoW * 0.68, -torsoH * 0.5)
+            .lineTo(torsoW * 0.68, -torsoH * 0.5)
+            .lineTo(torsoW * 0.72, -torsoH * 0.24)
+            .lineTo(torsoW * 0.36, torsoH * 0.3)
+            .lineTo(torsoW * 0.42, torsoH * 0.5)
+            .lineTo(-torsoW * 0.42, torsoH * 0.5)
+            .lineTo(-torsoW * 0.36, torsoH * 0.3)
+            .lineTo(-torsoW * 0.72, -torsoH * 0.24)
+            .closePath()
+            .fill(primary)
+            .stroke({ color: outline, width: 1.8 })
+            // Angled inner breastplate
+            .moveTo(-torsoW * 0.52, -torsoH * 0.4)
+            .lineTo(torsoW * 0.52, -torsoH * 0.4)
+            .lineTo(torsoW * 0.3, torsoH * 0.2)
+            .lineTo(0, torsoH * 0.27)
+            .lineTo(-torsoW * 0.3, torsoH * 0.2)
+            .closePath()
+            .fill(mid)
+            .stroke({ color: rim, width: 1.1 })
+            // Chest highlight facet
+            .moveTo(-torsoW * 0.46, -torsoH * 0.36)
+            .lineTo(-torsoW * 0.14, -torsoH * 0.36)
+            .lineTo(-torsoW * 0.2, torsoH * 0.14)
+            .lineTo(-torsoW * 0.3, torsoH * 0.12)
+            .closePath()
+            .fill({ color: light, alpha: 0.7 })
+            // Angled left & right pauldrons
+            .moveTo(-torsoW * 0.88, -torsoH * 0.4)
+            .lineTo(-torsoW * 0.42, -torsoH * 0.56)
+            .lineTo(-torsoW * 0.38, -torsoH * 0.26)
+            .lineTo(-torsoW * 0.78, -torsoH * 0.2)
+            .closePath()
+            .fill(dark)
+            .stroke({ color: rim, width: 1.2 })
+            .moveTo(torsoW * 0.88, -torsoH * 0.4)
+            .lineTo(torsoW * 0.42, -torsoH * 0.56)
+            .lineTo(torsoW * 0.38, -torsoH * 0.26)
+            .lineTo(torsoW * 0.78, -torsoH * 0.2)
+            .closePath()
+            .fill(dark)
+            .stroke({ color: rim, width: 1.2 })
+            // Energy core
+            .circle(0, -torsoH * 0.08, torsoW * 0.16)
+            .fill({ color: accent, alpha: 0.28 })
+            .circle(0, -torsoH * 0.08, torsoW * 0.095)
+            .fill(accent)
+            .circle(0, -torsoH * 0.08, torsoW * 0.04)
+            .fill(0xffffff)
+            // Narrow tapered waist belt
+            .moveTo(-torsoW * 0.4, torsoH * 0.25)
+            .lineTo(torsoW * 0.4, torsoH * 0.25)
+            .lineTo(torsoW * 0.35, torsoH * 0.44)
+            .lineTo(-torsoW * 0.35, torsoH * 0.44)
+            .closePath()
+            .fill(dark)
+            .stroke({ color: outline, width: 1.2 })
+            .moveTo(-torsoW * 0.1, torsoH * 0.26)
+            .lineTo(torsoW * 0.1, torsoH * 0.26)
+            .lineTo(torsoW * 0.08, torsoH * 0.43)
+            .lineTo(-torsoW * 0.08, torsoH * 0.43)
+            .closePath()
+            .fill(accent);
 
-    // Head: container holding helmet shell/crest graphics and tintable visor.
+    // Head: container holding helmet shell/crest graphics (or sprite) and tintable visor.
     const head = new Container();
-    const headShape = new Graphics()
-      .circle(0, 0, headR)
-      .fill(primary)
-      .stroke({ color: outline, width: 1.7 })
-      .circle(-headR * 0.18, -headR * 0.24, headR * 0.62)
-      .fill({ color: light, alpha: 0.35 });
-
     const visor = new Graphics();
-    if (fighter.isPlayer) {
-      headShape
-        .roundRect(-headR * 0.72, -headR * 0.2, headR * 1.44, headR * 0.44, 3 * s)
-        .fill({ color: 0x0a1620, alpha: 0.9 })
-        .stroke({ color: rim, width: 1.1 });
+    let headShape: Container;
+    if (headTex !== undefined) {
+      headShape = this.makePartSpriteContainer(
+        headTex,
+        headR * 2.55,
+        headR * 2.85,
+        -headR * 0.28,
+      );
       visor
-        .roundRect(-headR * 0.56, -headR * 0.1, headR * 1.12, headR * 0.2, 2 * s)
+        .roundRect(-headR * 0.52, -headR * 0.1, headR * 1.04, headR * 0.2, 2 * s)
         .fill(0xffffff)
-        .roundRect(-headR * 0.56, -headR * 0.1, headR * 1.12, headR * 0.08, 2 * s)
+        .roundRect(-headR * 0.52, -headR * 0.1, headR * 1.04, headR * 0.08, 2 * s)
         .fill({ color: 0xffffff, alpha: 0.65 });
-      // Crest: single blade for P1, twin fins for P2.
-      if (isP1) {
-        headShape
-          .moveTo(-headR * 0.12, -headR * 0.9)
-          .lineTo(headR * 0.02, -headR * 1.75)
-          .lineTo(headR * 0.22, -headR * 0.9)
-          .closePath()
-          .fill(accent)
-          .stroke({ color: outline, width: 1.2 });
-      } else {
-        headShape
-          .moveTo(-headR * 0.5, -headR * 0.82)
-          .lineTo(-headR * 0.18, -headR * 1.55)
-          .lineTo(headR * 0.04, -headR * 0.86)
-          .closePath()
-          .fill(accent)
-          .stroke({ color: outline, width: 1.2 })
-          .moveTo(headR * 0.5, -headR * 0.82)
-          .lineTo(headR * 0.18, -headR * 1.55)
-          .lineTo(-headR * 0.04, -headR * 0.86)
-          .closePath()
-          .fill(accent)
-          .stroke({ color: outline, width: 1.2 });
-      }
     } else {
-      visor
-        .circle(-headR * 0.3, -headR * 0.05, headR * 0.12)
-        .fill(0xffffff)
-        .circle(headR * 0.3, -headR * 0.05, headR * 0.12)
-        .fill(0xffffff);
+      const headGfx = new Graphics()
+        .circle(0, 0, headR)
+        .fill(primary)
+        .stroke({ color: outline, width: 1.7 })
+        .circle(-headR * 0.18, -headR * 0.24, headR * 0.62)
+        .fill({ color: light, alpha: 0.35 });
+      if (fighter.isPlayer) {
+        headGfx
+          .roundRect(-headR * 0.72, -headR * 0.2, headR * 1.44, headR * 0.44, 3 * s)
+          .fill({ color: 0x0a1620, alpha: 0.9 })
+          .stroke({ color: rim, width: 1.1 });
+        visor
+          .roundRect(-headR * 0.56, -headR * 0.1, headR * 1.12, headR * 0.2, 2 * s)
+          .fill(0xffffff)
+          .roundRect(-headR * 0.56, -headR * 0.1, headR * 1.12, headR * 0.08, 2 * s)
+          .fill({ color: 0xffffff, alpha: 0.65 });
+        // Crest: single blade for P1, twin fins for P2.
+        if (isP1) {
+          headGfx
+            .moveTo(-headR * 0.12, -headR * 0.9)
+            .lineTo(headR * 0.02, -headR * 1.75)
+            .lineTo(headR * 0.22, -headR * 0.9)
+            .closePath()
+            .fill(accent)
+            .stroke({ color: outline, width: 1.2 });
+        } else {
+          headGfx
+            .moveTo(-headR * 0.5, -headR * 0.82)
+            .lineTo(-headR * 0.18, -headR * 1.55)
+            .lineTo(headR * 0.04, -headR * 0.86)
+            .closePath()
+            .fill(accent)
+            .stroke({ color: outline, width: 1.2 })
+            .moveTo(headR * 0.5, -headR * 0.82)
+            .lineTo(headR * 0.18, -headR * 1.55)
+            .lineTo(-headR * 0.04, -headR * 0.86)
+            .closePath()
+            .fill(accent)
+            .stroke({ color: outline, width: 1.2 });
+        }
+      } else {
+        visor
+          .circle(-headR * 0.3, -headR * 0.05, headR * 0.12)
+          .fill(0xffffff)
+          .circle(headR * 0.3, -headR * 0.05, headR * 0.12)
+          .fill(0xffffff);
+      }
+      headShape = headGfx;
     }
     visor.tint = accent;
     head.addChild(headShape);
@@ -1278,4 +1348,8 @@ export interface FighterRendererHost {
   readonly scalePxPerMeter: number;
   readonly arenaHeightM?: number;
   readonly colorblindMode: ColorblindMode;
+  getFighterPartTexture?(
+    skin: FighterSkinId,
+    part: FighterPartId,
+  ): Texture | undefined;
 }

@@ -134,6 +134,10 @@ export abstract class VfxSpawnBase {
 
   protected constructor(protected readonly host: VfxRendererHost) {}
 
+  protected getSmokeTint(): number {
+    return this.host.getMapSmokeTint?.() ?? PALETTE.SMOKE_COLOR;
+  }
+
   protected spawnVfxAnim(
     sheetId: VfxSheetId,
     worldX: number,
@@ -342,7 +346,8 @@ export abstract class VfxSpawnBase {
     worldY: number,
     scaleMult: number,
   ): void {
-    this.spawnVfxAnim('smoke_poof_sheet', worldX, worldY, 118 * scaleMult);
+    const smokeTint = this.getSmokeTint();
+    this.spawnVfxAnim('smoke_poof_sheet', worldX, worldY, 118 * scaleMult, 0, smokeTint);
     if (this.particlePool === null || this.smokeTexture === null) {
       return;
     }
@@ -378,7 +383,7 @@ export abstract class VfxSpawnBase {
         screenX + (Math.random() - 0.5) * 16 * this.host.scaleRatio;
       p.sprite.y =
         screenY + (Math.random() - 0.5) * 16 * this.host.scaleRatio;
-      p.sprite.tint = PALETTE.SMOKE_COLOR;
+      p.sprite.tint = smokeTint;
       p.sprite.alpha = 0.85;
       p.sprite.scaleX = p.startScale;
       p.sprite.scaleY = p.startScale;

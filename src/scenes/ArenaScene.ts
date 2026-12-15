@@ -8,10 +8,13 @@ import {
   Texture,
 } from 'pixi.js';
 import {
+  FIGHTER_PART_IDS,
+  FIGHTER_SKIN_IDS,
   MINI_PAN_PROP_ASSET_PATH,
   PROP_ASSET_PATHS,
   THEMED_MAP_PROP_IDS,
   getAbilityIconPath,
+  getFighterPartPath,
   getMapBgPath,
   getMapThemedPropPath,
   getWeaponSpritePath,
@@ -98,6 +101,36 @@ const SKILL_ICON_IDS: readonly string[] = [
   ...WEAPON_SLOT_ORDER.map((id) => WEAPONS[id].ultimate),
 ] as const;
 
+const MAP_FRAME_THEME: Record<
+  MapId,
+  { borderFill: number; rimStroke: number; gridColor: number; smokeTint: number }
+> = {
+  rift_colosseum: {
+    borderFill: 0x1e2536,
+    rimStroke: 0x5c7399,
+    gridColor: 0x3b4863,
+    smokeTint: 0xb0bec5,
+  },
+  sky_bridges: {
+    borderFill: 0x2c3c4c,
+    rimStroke: 0x9ad8e8,
+    gridColor: 0x4f6d82,
+    smokeTint: 0xe0f7fa,
+  },
+  magma_foundry: {
+    borderFill: 0x261614,
+    rimStroke: 0xd96b27,
+    gridColor: 0x592d1c,
+    smokeTint: 0x7d5a4f,
+  },
+  cyber_lab: {
+    borderFill: 0x14172b,
+    rimStroke: 0x7c4dff,
+    gridColor: 0x322b59,
+    smokeTint: 0x9b82e6,
+  },
+};
+
 export interface CombatSceneRenderState {
   player1Hp: number;
   player1MaxHp: number;
@@ -164,6 +197,7 @@ export class ArenaScene {
   private lobbyGlowIntensity = 0.55;
   private glowTimeSec = 0;
   private readonly weaponTextures = new Map<WeaponId, Texture>();
+  private readonly fighterPartTextures = new Map<string, Texture>();
   private readonly skillTextures = new Map<string, Texture>();
   private panTexture: Texture | null = null;
   private readonly propTextures = new Map<PropAssetId, Texture>();
@@ -385,6 +419,8 @@ export class ArenaScene {
       get colorblindMode() {
         return scene.colorblindMode;
       },
+      getFighterPartTexture: (skin, part) =>
+        scene.fighterPartTextures.get(`${skin}:${part}`),
     });
 
     this.vfx = new VfxRenderer({
@@ -440,6 +476,7 @@ export class ArenaScene {
         scene.fighterRenderer.triggerAfterimage(fighterId),
       getPanTexture: () => scene.panTexture,
       getPropTexture: (id) => scene.propTextures.get(id),
+      getMapSmokeTint: () => MAP_FRAME_THEME[scene.activeMap.id].smokeTint,
       triggerWeaponCritFlash: (targetFighterId, worldX, worldY) =>
         scene.fighterRenderer.triggerWeaponCritFlash(
           targetFighterId,
@@ -636,6 +673,18 @@ export class ArenaScene {
         // Keep Graphics fallback
       }
     });
+    const fighterPartJobs = FIGHTER_SKIN_IDS.flatMap((skin) =>
+      FIGHTER_PART_IDS.map(async (part) => {
+        try {
+          const tex = await Assets.load<Texture>(getFighterPartPath(skin, part));
+          if (tex != null && !this.destroyed) {
+            this.fighterPartTextures.set(`${skin}:${part}`, tex);
+          }
+        } catch {
+          // Keep procedural Graphics fallback if fighter part sprite fails to load
+        }
+      }),
+    );
     await Promise.all([
       ...weaponJobs,
       ...skillJobs,
@@ -644,6 +693,7 @@ export class ArenaScene {
       ...mapBgJobs,
       ...themedMapPropJobs,
       ...uiJobs,
+      ...fighterPartJobs,
       panJob,
     ]);
   }
@@ -730,35 +780,36 @@ export class ArenaScene {
       this.arenaGraphics.rect(0, 0, wPx, hPx).fill(PALETTE.ARENA_SURFACE);
     }
 
+    const theme = MAP_FRAME_THEME[this.activeMap.id];
     const gridStepPx = 2 * PIXELS_PER_METER;
     const gridAlpha = bgTex !== null ? 0.08 : 0.28;
     for (let x = gridStepPx; x < wPx; x += gridStepPx) {
       this.arenaGraphics
         .moveTo(x, wallPx)
         .lineTo(x, hPx - wallPx)
-        .stroke({ color: PALETTE.ARENA_BORDER, width: 1, alpha: gridAlpha });
+        .stroke({ color: theme.gridColor, width: 1, alpha: gridAlpha });
     }
     for (let y = gridStepPx; y < hPx; y += gridStepPx) {
       this.arenaGraphics
         .moveTo(wallPx, y)
         .lineTo(wPx - wallPx, y)
-        .stroke({ color: PALETTE.ARENA_BORDER, width: 1, alpha: gridAlpha });
+        .stroke({ color: theme.gridColor, width: 1, alpha: gridAlpha });
     }
 
     this.arenaGraphics
       .rect(0, hPx - wallPx, wPx, wallPx)
-      .fill(PALETTE.ARENA_BORDER);
-    this.arenaGraphics.rect(0, 0, wPx, wallPx).fill(PALETTE.ARENA_BORDER);
+      .fill(theme.borderFill);
+    this.arenaGraphics.rect(0, 0, wPx, wallPx).fill(theme.borderFill);
     this.arenaGraphics
       .rect(0, wallPx, wallPx, hPx - wallPx * 2)
-      .fill(PALETTE.ARENA_BORDER);
+      .fill(theme.borderFill);
     this.arenaGraphics
       .rect(wPx - wallPx, wallPx, wallPx, hPx - wallPx * 2)
-      .fill(PALETTE.ARENA_BORDER);
+      .fill(theme.borderFill);
 
     this.arenaGraphics
       .rect(wallPx, wallPx, wPx - wallPx * 2, hPx - wallPx * 2)
-      .stroke({ color: 0x60708f, width: 2 });
+      .stroke({ color: theme.rimStroke, width: 2.5 });
 
     for (let i = this.platformSprites.length - 1; i >= 0; i--) {
       const old = this.platformSprites[i];
@@ -791,11 +842,11 @@ export class ArenaScene {
       } else {
         this.arenaGraphics
           .rect(platX, platY, platW, platH)
-          .fill(PALETTE.ARENA_BORDER)
-          .stroke({ color: 0x60708f, width: 2 });
+          .fill(theme.borderFill)
+          .stroke({ color: theme.rimStroke, width: 2 });
         this.arenaGraphics
           .rect(platX + 1, platY + 1, platW - 2, 3)
-          .fill(0x8fa3bf);
+          .fill(theme.rimStroke);
       }
     }
   }
@@ -1200,6 +1251,7 @@ export class ArenaScene {
     this.vfx.destroy();
 
     this.weaponTextures.clear();
+    this.fighterPartTextures.clear();
     this.skillTextures.clear();
     this.panTexture = null;
     this.eventRenderer?.destroy();

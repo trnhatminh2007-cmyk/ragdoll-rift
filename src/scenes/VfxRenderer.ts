@@ -523,7 +523,7 @@ export class VfxRenderer extends VfxSpawnBase {
           ev.worldY,
           1.8,
           PALETTE.SPARK_COLOR,
-          PALETTE.SMOKE_COLOR,
+          this.getSmokeTint(),
           true,
         );
         this.spawnArmorShards(ev.worldX, ev.worldY, 8, 1.5);
@@ -574,7 +574,7 @@ export class VfxRenderer extends VfxSpawnBase {
           this.spawnShockwaveRing(ev.worldX, ev.worldY, 1.4, 0x00e5ff, 0.24, 0.3, 0.8);
         } else if (hid === 'crumble_crack') {
           this.host.playSfx('crumble_crack', 120, 0.8, 1.3);
-          this.spawnVfxAnim('smoke_poof_sheet', ev.worldX, ev.worldY, 92, 0, 0xcfd8dc);
+          this.spawnVfxAnim('smoke_poof_sheet', ev.worldX, ev.worldY, 92, 0, this.getSmokeTint());
         } else if (hid === 'lava_burn' || hid === 'lava_surge_tick') {
           this.host.playSfx('hit', 120, 1.1, 0.7);
           this.spawnBurstVfx(ev.worldX, ev.worldY, 1.15, 0xff7043, 0xffd54f, true);
@@ -648,7 +648,7 @@ export class VfxRenderer extends VfxSpawnBase {
           this.cameraPunch(0, -1, 13, 0.025);
         } else {
           if (hid === 'mini_grenade') {
-            this.spawnVfxAnim('smoke_poof_sheet', ev.worldX, ev.worldY, 96, 0, 0xcfd8dc);
+            this.spawnVfxAnim('smoke_poof_sheet', ev.worldX, ev.worldY, 96, 0, this.getSmokeTint());
           }
           this.spawnVfxAnim(
             'explosion_sheet',
@@ -689,17 +689,17 @@ export class VfxRenderer extends VfxSpawnBase {
           ev.worldY,
           0.95,
           HAZARD_PALETTE.SPIKE_PIT_CAUTION,
-          PALETTE.SMOKE_COLOR,
+          this.getSmokeTint(),
           true,
         );
       } else if (ev.kind === 'wall_slam') {
-        this.spawnVfxAnim('smoke_poof_sheet', ev.worldX, ev.worldY, 92, 0, 0xcfd8dc);
+        this.spawnVfxAnim('smoke_poof_sheet', ev.worldX, ev.worldY, 92, 0, this.getSmokeTint());
         this.spawnBurstVfx(
           ev.worldX,
           ev.worldY,
           clamp(ev.intensity, 0.6, 1.8),
           PALETTE.SPARK_COLOR,
-          PALETTE.SMOKE_COLOR,
+          this.getSmokeTint(),
           true,
         );
         this.spawnDebrisBurst(
@@ -774,7 +774,7 @@ export class VfxRenderer extends VfxSpawnBase {
           ev.worldY,
           0.55,
           HAZARD_PALETTE.BOUNCE_PAD_ACCENT,
-          PALETTE.SMOKE_COLOR,
+          this.getSmokeTint(),
           false,
         );
       }
@@ -896,7 +896,7 @@ export class VfxRenderer extends VfxSpawnBase {
         ev.worldY,
         ev.intensity,
         PALETTE.SPARK_COLOR,
-        PALETTE.SMOKE_COLOR,
+        this.getSmokeTint(),
         false,
       );
 
@@ -1314,6 +1314,7 @@ export interface VfxRendererHost {
   triggerAfterimage(fighterId: number): void;
   getPanTexture?(): Texture | null;
   getPropTexture?(id: PropAssetId): Texture | undefined;
+  getMapSmokeTint?(): number;
   triggerWeaponCritFlash(
     targetFighterId: number,
     worldX: number,
